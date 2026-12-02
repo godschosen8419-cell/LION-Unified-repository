@@ -180,3 +180,94 @@ def compare_coach_patterns(q: CoachMatchupQuery) -> dict[str,Any]:
 @router.get("/status")
 def coach_pattern_status() -> dict[str,Any]:
  return {"status":"COACH_PATTERN_ENGINE_READY","temporary_observations":len(_COACH_PLAYS),"max_temporary_observations":_MAX_RECORDS,"persistent_storage_connected":False,"required_inputs":["coach identity","opponent","game date/season","score and clock","down and distance","play call/family","result/EPA where available","formation/personnel and defensive look","source and source timestamp"],"next_step":"Connect historical play-by-play and persistent database, then build opponent-adjusted, season-aware coach tendency features for live win-probability models."}
+
+
+# Cross-league / cross-sport decision records. This broader schema captures
+# coaching choices that are not football play calls (timeouts, rotations,
+# substitutions, pitching/bullpen choices, line changes, tactics, etc.).
+class CoachDecisionObservation(BaseModel):
+ coach_id: str
+ coach_name: str
+ sport: str
+ league: str
+ team: str
+ opponent: str
+ event_id: str
+ event_date: str
+ season: Optional[str] = None
+ game_phase: str
+ score_state: Optional[str] = None
+ clock_or_inning_state: Optional[str] = None
+ situation: str
+ decision_type: str
+ decision: str
+ alternative_decisions: list[str] = Field(default_factory=list)
+ personnel_context: Optional[dict[str, Any]] = None
+ opponent_context: Optional[dict[str, Any]] = None
+ outcome: Optional[str] = None
+ outcome_value: Optional[float] = None
+ success: Optional[bool] = None
+ source_name: str
+ source_url: str
+ source_observed_at: str
+
+_COACH_DECISIONS: list[dict[str,Any]] = []
+
+@router.post("/decisions")
+def ingest_general_coach_decision(obs: CoachDecisionObservation) -> dict[str,Any]:
+ if len(_COACH_DECISIONS)>=_MAX_RECORDS:
+  raise HTTPException(status_code=507,detail="Temporary decision capacity reached; connect durable storage.")
+ row=obs.model_dump()
+ row["ingested_at"]=datetime.now(timezone.utc).isoformat()
+ _COACH_DECISIONS.append(row)
+ return {"status":"COACH_DECISION_RECORDED","coach_id":obs.coach_id,"sport":obs.sport,"league":obs.league,"temporary_records":len(_COACH_DECISIONS)}
+
+@router.get("/leagues")
+def coach_coverage() -> dict[str,Any]:
+ coverage=defaultdict(lambda:{"coaches":set(),"decisions":0,"leagues":set()})
+ for row in _COACH_PLAYS:
+  k=row.get("sport","unknown")
+  coverage[k]["coaches"].add(row["coach_id"])
+  coverage[k]["decisions"]+=1
+ for row in _COACH_DECISIONS:
+  k=row["sport"]
+  coverage[k]["coaches"].add(row["coach_id"])
+  coverage[k]["decisions"]+=1
+  coverage[k]["leagues"].add(row["league"])
+ return {
+  "status":"OBSERVED_COACH_COVERAGE",
+  "coverage":{sport:{"coach_count":len(v["coaches"]),"decision_records":v["decisions"],"leagues":sorted(v["leagues"])} for sport,v in coverage.items()},
+  "known_limit":"This reports only records actually ingested. It does not imply all leagues or coaches have been collected.",
+  "target_coverage":["NFL","NCAA football","NBA","WNBA","NCAA basketball","NHL","MLB","MLS","top domestic and international soccer leagues","other supported leagues as reliable event-level data becomes available"],
+  "collection_requirements":["coach/team identity and tenure by season","event and game-state context","decision/action and viable alternatives","outcome and source provenance","timestamped official or licensed/public data"]
+ }
+
+@router.post("/league-matchup")
+def compare_cross_league_coaches(q: CoachMatchupQuery) -> dict[str,Any]:
+ a=[x for x in _COACH_DECISIONS if x["coach_id"]==q.coach_a_id]
+ b=[x for x in _COACH_DECISIONS if x["coach_id"]==q.coach_b_id]
+ if not a or not b:
+  return {"status":"INSUFFICIENT_DECISION_HISTORY","coach_a_records":len(a),"coach_b_records":len(b),"message":"Need sourced decision histories for both coaches before matchup analysis."}
+ sport_leagues=set((x["sport"],x["league"]) for x in a)&set((x["sport"],x["league"]) for x in b)
+ def profile(rows):
+  by_type=defaultdict(list); by_phase=defaultdict(list); by_situation=defaultdict(list)
+  for x in rows:
+   by_type[x["decision_type"]].append(x)
+   by_phase[x["game_phase"]].append(x)
+   by_situation[x["situation"]].append(x)
+  def summarize(group):
+   out={}
+   for key,vals in group.items():
+    decided=[v["success"] for v in vals if v.get("success") is not None]
+    out[key]={"count":len(vals),"decisions":dict(Counter(v["decision"] for v in vals)),"success_rate":sum(decided)/len(decided) if decided else None,"success_sample_size":len(decided)}
+   return out
+  return {"decision_types":summarize(by_type),"game_phases":summarize(by_phase),"situations":summarize(by_situation)}
+ return {
+  "status":"CROSS_SPORT_COACH_DECISION_COMPARISON",
+  "coach_a":{"id":q.coach_a_id,"name":a[-1]["coach_name"],"records":len(a),"profile":profile(a)},
+  "coach_b":{"id":q.coach_b_id,"name":b[-1]["coach_name"],"records":len(b),"profile":profile(b)},
+  "shared_sport_league_pairs":[{"sport":s,"league":l} for s,l in sorted(sport_leagues)],
+  "interpretation_rule":"Only compare like-for-like decisions in equivalent situations. If coaches work in different sports or leagues, compare decision-making dimensions descriptively, not raw success rates.",
+  "forecast_rule":"Feed matchup-relevant tendencies into the sport-specific calibrated forecast model; do not directly convert a coach's career win percentage or decision frequency into this game's win probability.",
+  "persistence":"IN_MEMORY_TEMPORARY"
+}

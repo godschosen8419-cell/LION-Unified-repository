@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     odds_api_key: str = ""
     sports_data_api_key: str = ""
     weather_api_key: str = ""
+    watchmode_api_key: str = ""
     cors_origins: str = ""
 
     @property

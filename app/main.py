@@ -5,7 +5,7 @@ from app.config import get_settings
 from app.modules import MODULES
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.1.0", description="BERGAN gateway foundation for LION Unified Chat.")
+app = FastAPI(title=settings.app_name, version="0.1.1", description="BERGAN gateway foundation for LION Unified Chat.")
 if settings.allowed_origins:
     app.add_middleware(
         CORSMiddleware,
@@ -14,6 +14,16 @@ if settings.allowed_origins:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
     )
+
+@app.get("/", tags=["operations"])
+def root() -> dict[str, str]:
+    return {
+        "system": "LION Unified Chat",
+        "gateway": "BERGAN",
+        "status": "online",
+        "health": "/health",
+        "documentation": "/docs",
+    }
 
 @app.get("/health", tags=["operations"])
 def health() -> dict[str, str]:

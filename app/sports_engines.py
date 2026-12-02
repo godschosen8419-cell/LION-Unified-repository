@@ -123,3 +123,71 @@ def engine_catalog() -> dict[str, Any]:
 @router.post("/compare")
 def compare_engines(payload: ComparativeAnalysisInput) -> dict[str, Any]:
  return analyze_engines(payload)
+
+
+# Perspective-taking framework: multiple independent analytical lenses over
+# explicitly supplied facts. This structures reasoning; it does not invent
+# evidence or substitute for a trained model / language reasoning worker.
+PERSPECTIVE_LENSES = [
+ {"lens":"BASE_RATE","question":"What usually happens in comparable situations, using an appropriate sample and opponent-adjusted baseline?","checks":["sample size","selection bias","league and season context","regression to mean"]},
+ {"lens":"CAUSAL","question":"Which factors plausibly drive the observed result, and which are merely correlated?","checks":["confounders","causal mechanism","reverse causality","alternative causes"]},
+ {"lens":"OPPOSING_CASE","question":"If the current favorite assessment is wrong, what is the strongest evidence-based explanation?","checks":["counter-evidence","matchup weakness","fragile assumptions","missing information"]},
+ {"lens":"TEMPORAL","question":"How has the situation changed over time, and is the recent trend meaningful or noise?","checks":["short vs long window","recency bias","trend stability","change points"]},
+ {"lens":"MATCHUP_AND_TACTICAL","question":"How do styles, roles, lineups and tactical choices interact?","checks":["role fit","scheme interaction","substitution options","coach adjustments"]},
+ {"lens":"WORKLOAD_AND_HUMAN","question":"What observable workload, rest and performance signals exist, and what other explanations fit them?","checks":["minutes and exposure","rest and travel","pace/tracking change","role and game-state effects","no mind-reading"]},
+ {"lens":"GAME_STATE","question":"How do score, clock, possession and incentives change the likely next events?","checks":["score/time leverage","pace changes","foul/penalty state","late-game tactics"]},
+ {"lens":"MARKET_AND_PRICE","question":"Does the offered price compensate for the actual uncertainty, after accounting for bookmaker margin?","checks":["implied probability","vig","line movement","price availability","market-specific calibration"]},
+ {"lens":"COUNTERFACTUAL","question":"What would need to be different for the opposite outcome to become more likely?","checks":["key assumptions","sensitivity to inputs","injury/lineup changes","thresholds that reverse the conclusion"]},
+ {"lens":"DATA_QUALITY","question":"Could source errors, stale observations, measurement differences or missing data explain this conclusion?","checks":["source independence","timestamp freshness","identity matching","missingness","measurement reliability"]},
+]
+
+class PerspectiveInput(BaseModel):
+ sport: str
+ event_id: str
+ market: str
+ question: str = "Assess the strongest available conclusion."
+ verified_facts: list[str] = Field(default_factory=list)
+ uncertain_observations: list[str] = Field(default_factory=list)
+ alternative_hypotheses: list[str] = Field(default_factory=list)
+ assumptions: list[str] = Field(default_factory=list)
+ missing_information: list[str] = Field(default_factory=list)
+ candidate_conclusion: Optional[str] = None
+
+@router.get("/perspectives")
+def list_reasoning_perspectives() -> dict[str, Any]:
+ return {"status":"PERSPECTIVE_FRAMEWORK_DEFINED","lenses":PERSPECTIVE_LENSES,"rule":"Every lens must distinguish evidence from assumptions and identify what would change its conclusion."}
+
+@router.post("/perspectives/analyze")
+def analyze_from_multiple_perspectives(payload: PerspectiveInput) -> dict[str, Any]:
+ evidence = {
+  "verified_facts":payload.verified_facts,
+  "uncertain_observations":payload.uncertain_observations,
+  "alternative_hypotheses":payload.alternative_hypotheses,
+  "assumptions":payload.assumptions,
+  "missing_information":payload.missing_information,
+ }
+ results=[]
+ for lens in PERSPECTIVE_LENSES:
+  results.append({
+   "lens":lens["lens"],
+   "analytical_question":lens["question"],
+   "checks_to_perform":lens["checks"],
+   "available_evidence":evidence,
+   "assessment_status":"EVIDENCE_REQUIRES_AGENT_ANALYSIS" if payload.verified_facts or payload.uncertain_observations else "INSUFFICIENT_EVIDENCE",
+   "required_output":["reasoning","supporting_facts","counter_evidence","assumptions","uncertainty","what_would_change_conclusion"],
+  })
+ return {
+  "event_id":payload.event_id,"sport":payload.sport,"market":payload.market,
+  "question":payload.question,"candidate_conclusion":payload.candidate_conclusion,
+  "perspective_count":len(results),"perspectives":results,
+  "synthesis_protocol":{
+   "step_1":"Analyze the same evidence independently through every lens.",
+   "step_2":"Compare agreement and disagreement; do not use majority vote as proof.",
+   "step_3":"Test alternative hypotheses and counterfactuals against sourced facts.",
+   "step_4":"Identify missing evidence and sensitivity to assumptions.",
+   "step_5":"Produce a calibrated conclusion or NO_BET; retain the dissenting view.",
+   "step_6":"Send the complete evidence and dissent to Father Core for the final decision."
+  },
+  "status":"PERSPECTIVE_ANALYSIS_FRAMEWORK_READY",
+  "limitation":"This endpoint supplies structured analytical lenses and input evidence to the agent workflow. It does not itself retrieve data or generate a trained model forecast."
+ }

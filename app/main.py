@@ -12,6 +12,7 @@ from app.sports_engines import router as sports_engines_router
 from app.shared_mission import router as shared_mission_router
 from app.football_play_analysis import router as football_play_analysis_router
 from app.live_pick_tracking import router as live_pick_tracking_router
+from app.coach_patterns import router as coach_patterns_router
 from app.broadcasts import router as broadcasts_router, periodic_ingestion_loop
 from contextlib import asynccontextmanager
 import asyncio
@@ -76,4 +77,5 @@ app.include_router(sports_engines_router)
 app.include_router(shared_mission_router)
 app.include_router(football_play_analysis_router)
 app.include_router(live_pick_tracking_router)
+app.include_router(coach_patterns_router)
 app.include_router(broadcasts_router)

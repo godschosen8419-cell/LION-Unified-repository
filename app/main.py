@@ -1,0 +1,39 @@
+"""FastAPI entry point for the LION BERGAN backend."""
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.config import get_settings
+from app.modules import MODULES
+
+settings = get_settings()
+app = FastAPI(title=settings.app_name, version="0.1.0", description="BERGAN gateway foundation for LION Unified Chat.")
+if settings.allowed_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+@app.get("/health", tags=["operations"])
+def health() -> dict[str, str]:
+    return {"status": "ok", "service": "bergan"}
+
+@app.get("/api/v1/system/status", tags=["system"])
+def system_status() -> dict:
+    """Expose safe readiness metadata; never return credential values."""
+    current = get_settings()
+    return {
+        "system": "LION Unified Chat",
+        "gateway": "BERGAN",
+        "environment": current.environment,
+        "integrations": {
+            "odds_api_configured": bool(current.odds_api_key),
+            "sports_data_api_configured": bool(current.sports_data_api_key),
+            "weather_api_configured": bool(current.weather_api_key),
+        },
+    }
+
+@app.get("/api/v1/system/modules", tags=["system"])
+def system_modules() -> dict:
+    return {"modules": MODULES}

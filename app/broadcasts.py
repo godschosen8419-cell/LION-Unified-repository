@@ -401,3 +401,78 @@ async def periodic_ingestion_loop() -> None:
         except Exception:
             pass
         await asyncio.sleep(300)
+
+
+from html.parser import HTMLParser
+
+NETWORK_SOURCES: dict[str, dict[str, str]] = {
+    "NBC": {"kind": "official_schedule", "url": "https://www.nbcsports.com/watch/schedule"},
+    "ABC": {"kind": "official_schedule_via_espn", "url": "https://www.espn.com/watch/schedule/_/type/upcoming"},
+    "TNT": {"kind": "official_broadcaster_news_and_rights", "url": "https://press.wbd.com/us/brands/tnt-sports"},
+    "TBS": {"kind": "official_broadcaster_news_and_rights", "url": "https://press.wbd.com/us/brands/tnt-sports"},
+}
+DISCOVERY_AGGREGATORS = {
+    "SportsMediaWatch": "https://www.sportsmediawatch.com/tv-schedules/",
+}
+
+
+class _VisibleText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"script", "style", "noscript", "svg"}:
+            self.skip += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style", "noscript", "svg"} and self.skip:
+            self.skip -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not self.skip:
+            value = " ".join(data.split())
+            if value:
+                self.parts.append(value)
+
+
+async def fetch_network_schedule_sources(client: httpx.AsyncClient) -> dict[str, Any]:
+    """Check public network schedule pages and return grounded discovery text/links."""
+    checks: dict[str, Any] = {}
+    urls = {**{k: v["url"] for k, v in NETWORK_SOURCES.items()},
+            **DISCOVERY_AGGREGATORS}
+    async def check(name: str, url: str) -> tuple[str, dict[str, Any]]:
+        try:
+            response = await client.get(url, follow_redirects=True)
+            response.raise_for_status()
+            parser = _VisibleText()
+            parser.feed(response.text)
+            visible = parser.parts
+            return name, {
+                "status": "CONNECTED",
+                "http_status": response.status_code,
+                "source_url": str(response.url),
+                "title_or_schedule_text": visible[:250],
+                "content_type": response.headers.get("content-type"),
+                "data_type": "PUBLIC_LISTING_PAGE_NOT_LIVE_VIDEO",
+            }
+        except (httpx.HTTPError, ValueError):
+            return name, {"status": "UNAVAILABLE", "source_url": url}
+    results = await asyncio.gather(*[check(name, url) for name, url in urls.items()])
+    checks.update(dict(results))
+    return checks
+
+
+@router.get("/network-sources")
+async def network_sources() -> dict[str, Any]:
+    timeout = httpx.Timeout(15.0, connect=6.0)
+    async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": "Mozilla/5.0 LION-BERGAN/1.0"}) as client:
+        checks = await fetch_network_schedule_sources(client)
+    return {
+        "retrieved_at": _utc(),
+        "broadcasters": NETWORK_SOURCES,
+        "discovery_aggregators": DISCOVERY_AGGREGATORS,
+        "checks": checks,
+        "note": "Public schedules and listings only. A page response does not establish playable video access or a live data feed.",
+    }

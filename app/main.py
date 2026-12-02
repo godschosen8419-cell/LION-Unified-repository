@@ -5,6 +5,9 @@ from app.config import get_settings
 from app.modules import MODULES
 from app.routes import router as integration_router
 from app.sports_agents import router as sports_agents_router
+from app.agent_orders import router as agent_orders_router
+from app.agent_rewards import router as agent_rewards_router
+from app.sports_education import router as sports_education_router
 from app.broadcasts import router as broadcasts_router, periodic_ingestion_loop
 from contextlib import asynccontextmanager
 import asyncio
@@ -23,7 +26,7 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
 
-app = FastAPI(title=settings.app_name, version="0.2.0", description="BERGAN gateway and sports feed integration for LION Unified Chat.", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.3.0", description="LION BERGAN sports intelligence gateway.", lifespan=lifespan)
 if settings.allowed_origins:
     app.add_middleware(
         CORSMiddleware,
@@ -35,37 +38,34 @@ if settings.allowed_origins:
 
 @app.get("/", tags=["operations"])
 def root() -> dict[str, str]:
-    return {
-        "system": "LION Unified Chat",
-        "gateway": "BERGAN",
-        "status": "online",
-        "health": "/health",
-        "documentation": "/docs",
-    }
+    return {"system":"LION Unified Chat","gateway":"BERGAN","status":"online","health":"/health","documentation":"/docs"}
 
 @app.get("/health", tags=["operations"])
 def health() -> dict[str, str]:
-    return {"status": "ok", "service": "bergan"}
+    return {"status":"ok","service":"bergan"}
 
 @app.get("/api/v1/system/status", tags=["system"])
 def system_status() -> dict:
     """Expose safe readiness metadata; never return credential values."""
     current = get_settings()
     return {
-        "system": "LION Unified Chat",
-        "gateway": "BERGAN",
-        "environment": current.environment,
-        "integrations": {
-            "odds_api_configured": bool(current.odds_api_key),
-            "sports_data_api_configured": bool(current.sports_data_api_key),
-            "weather_api_configured": bool(current.weather_api_key),
+        "system":"LION Unified Chat",
+        "gateway":"BERGAN",
+        "environment":current.environment,
+        "integrations":{
+            "odds_api_configured":bool(current.odds_api_key),
+            "sports_data_api_configured":bool(current.sports_data_api_key),
+            "weather_api_configured":bool(current.weather_api_key),
         },
     }
 
 @app.get("/api/v1/system/modules", tags=["system"])
 def system_modules() -> dict:
-    return {"modules": MODULES}
+    return {"modules":MODULES}
 
 app.include_router(integration_router)
 app.include_router(sports_agents_router)
+app.include_router(agent_orders_router)
+app.include_router(agent_rewards_router)
+app.include_router(sports_education_router)
 app.include_router(broadcasts_router)

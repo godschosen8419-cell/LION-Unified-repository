@@ -94,3 +94,57 @@ def bergan_evaluate(payload: dict[str, Any]) -> dict[str, Any]:
     return {"status": "FOUNDATION_ONLY", "gateway": "BERGAN", "accepted": True,
             "prediction": None, "message": "No remote predictive model is configured in this service.",
             "retrieved_at": _utc()}
+
+
+@router.get("/api/v1/providers/verify", tags=["providers"])
+async def verify_providers() -> dict[str, Any]:
+    """Test the stored credentials against low-cost provider identity/catalog endpoints."""
+    checks: list[dict[str, Any]] = []
+    odds_key = os.getenv("ODDS_API_KEY", "").strip()
+    if not odds_key:
+        checks.append({"id": "the_odds_api", "status": "MISSING_CREDENTIALS", "authenticated": False})
+    else:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
+                response = await client.get("https://api.the-odds-api.com/v4/sports/", params={"apiKey": odds_key})
+            if response.status_code == 200:
+                checks.append({"id": "the_odds_api", "status": "CONNECTED", "authenticated": True,
+                               "http_status": 200, "requests_remaining": response.headers.get("x-requests-remaining")})
+            elif response.status_code == 401:
+                checks.append({"id": "the_odds_api", "status": "INVALID_CREDENTIALS", "authenticated": False, "http_status": 401})
+            elif response.status_code == 429:
+                checks.append({"id": "the_odds_api", "status": "RATE_LIMITED", "authenticated": True, "http_status": 429})
+            else:
+                checks.append({"id": "the_odds_api", "status": "UPSTREAM_ERROR", "authenticated": False, "http_status": response.status_code})
+        except httpx.TimeoutException:
+            checks.append({"id": "the_odds_api", "status": "TIMEOUT", "authenticated": False})
+        except httpx.HTTPError:
+            checks.append({"id": "the_odds_api", "status": "NETWORK_ERROR", "authenticated": False})
+
+    sports_key = os.getenv("SPORTS_DATA_API_KEY", "").strip()
+    if not sports_key:
+        checks.append({"id": "sportsdataio", "status": "MISSING_CREDENTIALS", "authenticated": False})
+    else:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
+                response = await client.get(
+                    "https://api.sportsdata.io/v3/nfl/scores/json/AreAnyGamesInProgress",
+                    headers={"Ocp-Apim-Subscription-Key": sports_key})
+            if response.status_code == 200:
+                checks.append({"id": "sportsdataio", "status": "CONNECTED", "authenticated": True,
+                               "http_status": 200, "response_type": "boolean"})
+            elif response.status_code in (401, 403):
+                checks.append({"id": "sportsdataio", "status": "INVALID_OR_UNAUTHORIZED_KEY",
+                               "authenticated": False, "http_status": response.status_code})
+            elif response.status_code == 429:
+                checks.append({"id": "sportsdataio", "status": "RATE_LIMITED", "authenticated": True, "http_status": 429})
+            else:
+                checks.append({"id": "sportsdataio", "status": "UPSTREAM_ERROR", "authenticated": False, "http_status": response.status_code})
+        except httpx.TimeoutException:
+            checks.append({"id": "sportsdataio", "status": "TIMEOUT", "authenticated": False})
+        except httpx.HTTPError:
+            checks.append({"id": "sportsdataio", "status": "NETWORK_ERROR", "authenticated": False})
+    return {"retrieved_at": _utc(), "checks": checks,
+            "all_authenticated": bool(checks) and all(x.get("authenticated") for x in checks),
+            "note": "HTTP 200 confirms credential acceptance for the tested endpoint only."}
+

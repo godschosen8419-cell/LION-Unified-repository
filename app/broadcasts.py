@@ -263,6 +263,7 @@ async def run_ingestion(
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0), headers={"User-Agent": "LION-BERGAN/1.0"}) as second_client:
         second_feed = await fetch_thesportsdb_day(second_client)
+        network_feeds = await fetch_network_schedule_sources(second_client)
     second_events = second_feed.get("events", [])
     second_index: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for item in second_events:
@@ -313,6 +314,7 @@ async def run_ingestion(
         report["source"]["feed_timestamp_type"] = "BERGAN_FETCH_TIME"
         report["source"]["provider_event_status"] = event.get("status")
         report["source"]["broadcasts"] = event.get("broadcasts", [])
+        report["source"]["network_broadcast_cross_checks"] = match_network_listings(event.get("home_team"), event.get("away_team"), network_feeds)
         pair = (_norm_team(event.get("home_team")), _norm_team(event.get("away_team")))
         second_matches = second_index.get(pair, [])
         report["source"]["independent_cross_check"] = {
@@ -408,8 +410,8 @@ from html.parser import HTMLParser
 NETWORK_SOURCES: dict[str, dict[str, str]] = {
     "NBC": {"kind": "official_schedule", "url": "https://www.nbcsports.com/watch/schedule"},
     "ABC": {"kind": "official_schedule_via_espn", "url": "https://www.espn.com/watch/schedule/_/type/upcoming"},
-    "TNT": {"kind": "official_broadcaster_news_and_rights", "url": "https://press.wbd.com/us/brands/tnt-sports"},
-    "TBS": {"kind": "official_broadcaster_news_and_rights", "url": "https://press.wbd.com/us/brands/tnt-sports"},
+    "TNT": {"kind": "public_schedule_listing", "url": "https://www.tvinsider.com/network/tnt/schedule/"},
+    "TBS": {"kind": "public_schedule_listing", "url": "https://www.tvinsider.com/network/tbs/schedule/"},
 }
 DISCOVERY_AGGREGATORS = {
     "SportsMediaWatch": "https://www.sportsmediawatch.com/tv-schedules/",
@@ -449,11 +451,13 @@ async def fetch_network_schedule_sources(client: httpx.AsyncClient) -> dict[str,
             parser = _VisibleText()
             parser.feed(response.text)
             visible = parser.parts
+            snippets = [part for part in visible if any(term in part.lower() for term in ("nba", "nfl", "nhl", "mlb", "college", "soccer", "golf", "tennis", "ufc", "nascar")) and len(part) <= 260]
             return name, {
                 "status": "CONNECTED",
                 "http_status": response.status_code,
                 "source_url": str(response.url),
                 "title_or_schedule_text": visible[:250],
+                "listing_snippets": snippets[:200],
                 "content_type": response.headers.get("content-type"),
                 "data_type": "PUBLIC_LISTING_PAGE_NOT_LIVE_VIDEO",
             }
@@ -476,3 +480,22 @@ async def network_sources() -> dict[str, Any]:
         "checks": checks,
         "note": "Public schedules and listings only. A page response does not establish playable video access or a live data feed.",
     }
+
+
+def match_network_listings(home: str | None, away: str | None,
+                           feeds: dict[str, Any]) -> dict[str, Any]:
+    home_key, away_key = _norm_team(home), _norm_team(away)
+    output: dict[str, Any] = {}
+    for network, feed in feeds.items():
+        matched = []
+        for snippet in feed.get("listing_snippets", []):
+            normalized = _norm_team(snippet)
+            if home_key and away_key and home_key in normalized and away_key in normalized:
+                matched.append(snippet)
+        output[network] = {
+            "status": "MATCHED" if matched else ("PAGE_CONNECTED_NO_EVENT_MATCH" if feed.get("status") == "CONNECTED" else "SOURCE_UNAVAILABLE"),
+            "source_url": feed.get("source_url"),
+            "matched_listings": matched[:5],
+            "note": "Visible public schedule text only; not proof of playable video or live-score access.",
+        }
+    return output

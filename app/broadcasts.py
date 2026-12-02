@@ -537,10 +537,12 @@ def match_network_listings(home: str | None, away: str | None,
 
 @router.get("/video-availability")
 async def video_availability(
-    date: str | None = Query(default=None, description="Optional YYYY-MM-DD date"),
+    date: str | None = Query(default=None, description="Optional US local date YYYY-MM-DD"),
     limit: int = Query(default=100, ge=1, le=250),
 ) -> dict[str, Any]:
     """Discover licensed event viewing options; never proxies or unlocks playback."""
+    from datetime import date as date_type, timedelta
+
     settings = get_settings()
     if not settings.watchmode_api_key:
         return {
@@ -550,9 +552,45 @@ async def video_availability(
             "video_playback": "NOT_PROVIDED_BY_DISCOVERY_API",
             "next_step": "Add a Watchmode API key to the Render backend environment, then retry.",
         }
-    params: dict[str, Any] = {"country": "US", "limit": limit, "include_sources": "true"}
+
+    params: dict[str, Any] = {"region": "US", "limit": limit, "include_sources": "true"}
     if date:
-        params["date"] = date
+        try:
+            day = date_type.fromisoformat(date)
+        except ValueError:
+            return {"status": "INVALID_DATE", "expected": "YYYY-MM-DD", "events": []}
+        params["date_from"] = day.isoformat()
+        params["date_to"] = (day + timedelta(days=1)).isoformat()
+
+    def normalize_links(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        output: list[dict[str, Any]] = []
+        for item in items:
+            for link in item.get("links") or []:
+                url = link.get("url")
+                if url and urlparse(url).scheme not in {"https", "http"}:
+                    url = None
+                requires = link.get("requires_subscription")
+                link_type = (link.get("type") or "").lower()
+                if requires is False and link_type in {"player", "event"}:
+                    access = "FREE_LISTED_PLAYER_LINK_NOT_PLAYBACK_VERIFIED"
+                elif requires is False:
+                    access = "NO_SUBSCRIPTION_LISTED_INFORMATION_OR_SERVICE_LINK"
+                elif requires is True:
+                    access = "SUBSCRIPTION_REQUIRED"
+                else:
+                    access = "ACCESS_UNCONFIRMED"
+                output.append({
+                    "provider": item.get("name") or item.get("provider_name"),
+                    "platform": link.get("platform"),
+                    "type": link.get("type"),
+                    "url": url,
+                    "affiliate": link.get("affiliate"),
+                    "requires_subscription": requires,
+                    "access": access,
+                    "refresh_after": link.get("refresh_after"),
+                })
+        return output
+
     timeout = httpx.Timeout(15.0, connect=6.0)
     try:
         async with httpx.AsyncClient(timeout=timeout, headers={
@@ -562,57 +600,45 @@ async def video_availability(
         }) as client:
             response = await client.get("https://api.watchmode.com/v1/live-events/", params=params)
         if response.status_code in (401, 403):
-            return {"status": "INVALID_OR_UNAUTHORIZED_CREDENTIAL", "events": [], "http_status": response.status_code}
+            return {"status": "INVALID_OR_UNAUTHORIZED_CREDENTIAL_OR_PLAN", "events": [], "http_status": response.status_code}
         if response.status_code == 429:
             return {"status": "RATE_LIMITED", "events": [], "http_status": 429}
         response.raise_for_status()
         payload = response.json()
-        raw_events = payload if isinstance(payload, list) else (
-            payload.get("results") or payload.get("events") or payload.get("data") or []
-        )
+        raw_events = payload.get("events", []) if isinstance(payload, dict) else payload
         events: list[dict[str, Any]] = []
         for event in raw_events[:limit]:
-            sources = event.get("sources") or event.get("viewing_options") or []
-            normalized_sources = []
-            for source in sources:
-                requires = source.get("requires_subscription")
-                if requires is False:
-                    access = "FREE_LISTED_NOT_PLAYBACK_VERIFIED"
-                elif requires is True:
-                    access = "SUBSCRIPTION_REQUIRED"
-                else:
-                    access = "ACCESS_UNCONFIRMED"
-                url = source.get("url")
-                if url and urlparse(url).scheme not in {"https", "http"}:
-                    url = None
-                normalized_sources.append({
-                    "platform": source.get("platform"),
-                    "type": source.get("type"),
-                    "url": url,
-                    "requires_subscription": requires,
-                    "access": access,
-                    "refresh_after": source.get("refresh_after"),
-                })
+            sources = event.get("sources") or []
+            destinations = event.get("event_destinations") or []
             events.append({
                 "event_id": event.get("id"),
-                "name": event.get("name") or event.get("title"),
-                "start_time": event.get("start_time") or event.get("date"),
-                "league": event.get("league") or event.get("league_name"),
-                "sport": event.get("sport"),
-                "viewing_options": normalized_sources,
+                "name": event.get("name"),
+                "event_type": event.get("event_type"),
+                "start_time": event.get("start_time"),
+                "status": event.get("status"),
+                "league": (event.get("league") or {}).get("name") if isinstance(event.get("league"), dict) else event.get("league"),
+                "home_team": (event.get("home_team") or {}).get("name") if isinstance(event.get("home_team"), dict) else event.get("home_team"),
+                "away_team": (event.get("away_team") or {}).get("name") if isinstance(event.get("away_team"), dict) else event.get("away_team"),
+                "channels": event.get("channels") or [],
+                "viewing_options": normalize_links(sources),
+                "event_destinations": normalize_links(destinations),
+                "sources_state": event.get("sources_state", "unknown"),
                 "video_playback": "NOT_VERIFIED",
             })
         return {
             "status": "CONNECTED",
             "provider": "Watchmode",
-            "country": "US",
+            "region": "US",
             "retrieved_at": _utc(),
             "count": len(events),
+            "total_results": payload.get("total_results") if isinstance(payload, dict) else len(events),
+            "date_range_limited": payload.get("date_range_limited") if isinstance(payload, dict) else None,
             "events": events,
             "limitations": [
-                "Watchmode returns schedules and provider links, not video playback or live scores.",
-                "A listed link is not proof that playback will start.",
-                "A false subscription flag means the provider lists it without a subscription; it does not guarantee free access in every location or device.",
+                "Watchmode returns schedules, channel/broadcast metadata, and provider links, not video playback or live scores.",
+                "Event destinations and viewing options are separate collections; both are retained.",
+                "A service, signup, channel, or information page is not a verified player.",
+                "Subscription and location rules still apply; LION does not bypass them.",
             ],
         }
     except httpx.TimeoutException:

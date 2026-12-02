@@ -1,0 +1,478 @@
+"""Multi-sport schedule and broadcast discovery for BERGAN.
+
+ESPN's publicly accessible scoreboard endpoint is used for schedule/event
+metadata where available. Broadcast labels and watch links are emitted only
+when supplied by the upstream event payload. This is not a video proxy and
+does not unlock subscription streams. Additional licensed provider adapters
+can be added without changing the response contract.
+"""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+from fastapi import APIRouter, Query
+
+router = APIRouter(prefix="/api/v1/broadcasts", tags=["broadcast-discovery"])
+
+# ESPN site API sport/league paths. Extendable; unsupported leagues return a
+# provider error rather than fabricated schedule entries.
+SPORTS: dict[str, list[str]] = {
+    "football": ["nfl", "college-football"],
+    "basketball": ["nba", "wnba", "mens-college-basketball", "womens-college-basketball"],
+    "hockey": ["nhl", "mens-college-hockey"],
+    "baseball": ["mlb", "college-baseball"],
+    "soccer": ["eng.1", "usa.1", "mex.1", "uefa.champions", "fifa.world"],
+    "tennis": ["atp", "wta"],
+    "golf": ["pga", "lpga"],
+    "racing": ["f1", "irl", "nascar-premier"],
+    "mma": ["ufc"],
+    "rugby": ["rugby"],
+    "cricket": ["icc"],
+    "lacrosse": ["mlax", "wlax"],
+    "volleyball": ["mens-college-volleyball", "womens-college-volleyball"],
+}
+LEAGUE_TO_SPORT = {league: sport for sport, leagues in SPORTS.items() for league in leagues}
+ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports"
+
+
+def _utc() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _access_class(broadcast: dict[str, Any]) -> str:
+    """Conservative classification; unknown is never mislabeled free."""
+    names = " ".join(str(broadcast.get(k, "")) for k in ("market", "media", "type", "name")).lower()
+    if any(word in names for word in ("free", "over-the-air", "ota", "local antenna")):
+        return "FREE_OTA"
+    if any(word in names for word in ("espn+", "peacock", "paramount+", "prime video",
+                                      "amazon", "netflix", "max", "apple tv", "subscription")):
+        return "PAID_STREAM"
+    if any(word in names for word in ("cbs", "fox", "nbc", "abc", "the cw", "ion")):
+        return "BROADCAST_NETWORK_ACCESS_VARIES"
+    if names:
+        return "ACCESS_UNCONFIRMED"
+    return "ACCESS_UNCONFIRMED"
+
+
+def _event_record(event: dict[str, Any], league: str, sport: str) -> dict[str, Any]:
+    competitions = event.get("competitions") or []
+    competition = competitions[0] if competitions else {}
+    competitors = competition.get("competitors") or []
+    teams: dict[str, str] = {}
+    for item in competitors:
+        side = item.get("homeAway")
+        team = item.get("team") or {}
+        if side:
+            teams[side] = team.get("displayName") or team.get("name") or "Unknown"
+    broadcasts = competition.get("broadcasts") or []
+    if not broadcasts:
+        broadcasts = competition.get("geoBroadcasts") or []
+    outlets: list[dict[str, Any]] = []
+    for item in broadcasts:
+        names = item.get("names") or []
+        outlet_name = ", ".join(str(n) for n in names) if names else (
+            item.get("media", {}).get("shortName") or item.get("name") or "Broadcast listing"
+        )
+        urls = item.get("market", {}).get("url") or item.get("url")
+        watch_url = urls if isinstance(urls, str) else None
+        if watch_url and urlparse(watch_url).scheme not in {"https", "http"}:
+            watch_url = None
+        outlets.append({
+            "name": outlet_name,
+            "access": _access_class(item),
+            "watch_url": watch_url,
+            "region": item.get("market", {}).get("type") or item.get("market", {}).get("displayName"),
+            "source_note": "Upstream broadcast metadata; verify local market and subscription terms.",
+        })
+    status = (event.get("status") or {}).get("type") or {}
+    scores: dict[str, float] = {}
+    for item in competitors:
+        side = item.get("homeAway")
+        raw_score = item.get("score")
+        if side and raw_score is not None:
+            try:
+                scores[side] = float(raw_score)
+            except (TypeError, ValueError):
+                pass
+    links = event.get("links") or []
+    event_url = next((x.get("href") for x in links if x.get("rel") and "summary" in x["rel"]), None)
+    return {
+        "event_id": str(event.get("id") or ""),
+        "sport": sport,
+        "league": league,
+        "name": event.get("name") or event.get("shortName"),
+        "start_time": event.get("date"),
+        "home_team": teams.get("home"),
+        "away_team": teams.get("away"),
+        "status": status.get("name", "UNKNOWN"),
+        "status_state": status.get("state", "unknown"),
+        "status_detail": status.get("detail"),
+        "home_score": scores.get("home"),
+        "away_score": scores.get("away"),
+        "period": competition.get("status", {}).get("period"),
+        "clock": competition.get("status", {}).get("displayClock"),
+        "broadcasts": outlets,
+        "event_url": event_url,
+        "video_stream_confirmed": False,
+        "video_note": "A schedule/broadcast listing is not proof that playable video is available.",
+        "source": "ESPN public scoreboard metadata",
+    }
+
+
+async def _fetch_league(client: httpx.AsyncClient, sport: str, league: str,
+                        date: str | None, limit: int) -> dict[str, Any]:
+    url = f"{ESPN_BASE}/{sport}/{league}/scoreboard"
+    params: dict[str, Any] = {"limit": limit}
+    if date:
+        params["dates"] = date
+    try:
+        response = await client.get(url, params=params)
+        if response.status_code == 404:
+            return {"league": league, "status": "UNSUPPORTED_BY_PROVIDER", "events": []}
+        response.raise_for_status()
+        payload = response.json()
+        events = [_event_record(e, league, sport) for e in payload.get("events", [])]
+        return {"league": league, "status": "CONNECTED", "events": events}
+    except (httpx.HTTPError, ValueError):
+        return {"league": league, "status": "UPSTREAM_UNAVAILABLE", "events": []}
+
+
+@router.get("/catalog")
+def broadcast_catalog() -> dict[str, Any]:
+    return {
+        "sports": [{"sport": sport, "leagues": leagues} for sport, leagues in SPORTS.items()],
+        "access_labels": ["FREE_OTA", "FREE_STREAM", "PAID_TV", "PAID_STREAM",
+                          "BROADCAST_NETWORK_ACCESS_VARIES", "RESTRICTED", "ACCESS_UNCONFIRMED"],
+        "provider": "ESPN public scoreboard metadata",
+        "coverage_note": "Catalog lists supported discovery targets, not a guarantee that every league has current provider data.",
+    }
+
+
+@router.get("/events")
+async def discover_events(
+    sport: str | None = Query(default=None, description="Sport category, e.g. basketball"),
+    league: str | None = Query(default=None, description="League key, e.g. nba"),
+    date: str | None = Query(default=None, description="Optional YYYYMMDD date"),
+    limit: int = Query(default=100, ge=1, le=300),
+) -> dict[str, Any]:
+    if not sport and not league:
+        targets = [(s, l) for s, leagues in SPORTS.items() for l in leagues]
+    elif league:
+        mapped = LEAGUE_TO_SPORT.get(league.lower())
+        if not mapped:
+            return {"status": "UNSUPPORTED_LEAGUE", "events": [], "retrieved_at": _utc()}
+        targets = [(mapped, league.lower())]
+    else:
+        key = sport.lower() if sport else ""
+        if key not in SPORTS:
+            return {"status": "UNSUPPORTED_SPORT", "events": [], "retrieved_at": _utc()}
+        targets = [(key, l) for l in SPORTS[key]]
+
+    timeout = httpx.Timeout(12.0, connect=5.0)
+    async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": "LION-BERGAN/1.0"}) as client:
+        results = await asyncio.gather(*[
+            _fetch_league(client, s, l, date, limit) for s, l in targets
+        ])
+    events = [event for result in results for event in result["events"]]
+    events.sort(key=lambda e: e.get("start_time") or "")
+    connected = sum(1 for result in results if result["status"] == "CONNECTED")
+    return {
+        "status": "CONNECTED" if connected else "NO_PROVIDER_DATA",
+        "provider": "ESPN public scoreboard metadata",
+        "retrieved_at": _utc(),
+        "date_filter": date,
+        "league_results": results,
+        "events": events,
+        "count": len(events),
+        "live_video_streams_confirmed": 0,
+        "access_policy": "No paywall bypass; watch links are supplied only when upstream metadata provides them.",
+    }
+
+
+@router.get("/health")
+def broadcast_health() -> dict[str, Any]:
+    return {
+        "status": "READY",
+        "schedule_provider": "ESPN public scoreboard metadata",
+        "licensed_video_provider_connected": False,
+        "additional_provider_credentials_required": ["WATCHMODE_API_KEY (optional discovery enrichment)"],
+        "video_proxy": False,
+    }
+
+
+_LAST_INGEST: dict[str, Any] = {
+    "status": "NEVER_RUN",
+    "retrieved_at": None,
+    "events_seen": 0,
+    "reports_written": 0,
+    "live_events": 0,
+    "provider_errors": [],
+}
+
+
+@router.post("/ingest/run")
+async def run_ingestion(
+    sport: str | None = Query(default=None, description="Optional sport category"),
+    league: str | None = Query(default=None, description="Optional league key"),
+    max_events: int = Query(default=120, ge=1, le=250),
+) -> dict[str, Any]:
+    """Pull public scoreboards, enrich active games, and send each event through all three agents."""
+    global _LAST_INGEST
+    from app.sports_agents import SportsObservation, ingest_observation
+
+    if not sport and not league:
+        targets = [(s, l) for s, leagues in SPORTS.items() for l in leagues]
+    elif league:
+        mapped = LEAGUE_TO_SPORT.get(league.lower())
+        if not mapped:
+            return {"status": "UNSUPPORTED_LEAGUE", "events_seen": 0, "reports": []}
+        targets = [(mapped, league.lower())]
+    else:
+        key = sport.lower() if sport else ""
+        if key not in SPORTS:
+            return {"status": "UNSUPPORTED_SPORT", "events_seen": 0, "reports": []}
+        targets = [(key, l) for l in SPORTS[key]]
+
+    retrieved = datetime.now(timezone.utc)
+    timeout = httpx.Timeout(12.0, connect=5.0)
+    async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": "LION-BERGAN/1.0"}) as client:
+        league_results = await asyncio.gather(*[
+            _fetch_league(client, s, l, None, 100) for s, l in targets
+        ])
+        normalized = [e for result in league_results for e in result["events"]]
+        normalized = normalized[:max_events]
+
+        async def fetch_summary(event: dict[str, Any]) -> dict[str, Any]:
+            if event.get("status_state") != "in":
+                return {}
+            url = f"{ESPN_BASE}/{event['sport']}/{event['league']}/summary"
+            try:
+                response = await client.get(url, params={"event": event["event_id"]})
+                response.raise_for_status()
+                return response.json()
+            except (httpx.HTTPError, ValueError):
+                return {}
+
+        active = [e for e in normalized if e.get("status_state") == "in"][:30]
+        summaries = await asyncio.gather(*[fetch_summary(e) for e in active])
+        summary_by_id = {e["event_id"]: data for e, data in zip(active, summaries)}
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0), headers={"User-Agent": "LION-BERGAN/1.0"}) as second_client:
+        second_feed = await fetch_thesportsdb_day(second_client)
+    second_events = second_feed.get("events", [])
+    second_index: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for item in second_events:
+        pair = (_norm_team(item.get("home_team")), _norm_team(item.get("away_team")))
+        if all(pair):
+            second_index.setdefault(pair, []).append(item)
+
+    reports: list[dict[str, Any]] = []
+    errors = [r["league"] for r in league_results if r["status"] != "CONNECTED"]
+    for event in normalized:
+        if not event.get("event_id") or not event.get("home_team") or not event.get("away_team"):
+            continue
+        state = event.get("status_state")
+        status_map = {"pre": "scheduled", "in": "in_progress", "post": "final"}
+        game_status = status_map.get(state, "unknown")
+        detail = str(event.get("status_detail") or "")
+        if "half" in detail.lower():
+            game_status = "halftime"
+        summary = summary_by_id.get(event["event_id"], {})
+        play_description = None
+        plays = summary.get("plays") or {}
+        play_items = plays.get("items", []) if isinstance(plays, dict) else plays
+        if isinstance(play_items, list) and play_items:
+            last_play = play_items[-1]
+            play_description = last_play.get("text") or last_play.get("shortText")
+        scoring = summary.get("scoringPlays") or []
+        if isinstance(scoring, list) and scoring:
+            play_description = scoring[-1].get("text") or play_description
+        report = ingest_observation(SportsObservation(
+            event_id=event["event_id"],
+            sport=event["sport"],
+            league=event["league"],
+            home_team=event["home_team"],
+            away_team=event["away_team"],
+            source_name="ESPN public scoreboard",
+            source_url=f"{ESPN_BASE}/{event['sport']}/{event['league']}/scoreboard",
+            source_type="public_scoreboard",
+            observed_at=retrieved.isoformat(),
+            game_status=game_status,
+            game_clock=event.get("clock"),
+            period=str(event.get("period")) if event.get("period") is not None else None,
+            home_score=event.get("home_score"),
+            away_score=event.get("away_score"),
+            play_description=play_description,
+            raw_reference=event.get("event_url"),
+        ))
+        report["source"]["summary_feed_connected"] = bool(summary)
+        report["source"]["feed_timestamp_type"] = "BERGAN_FETCH_TIME"
+        report["source"]["provider_event_status"] = event.get("status")
+        report["source"]["broadcasts"] = event.get("broadcasts", [])
+        pair = (_norm_team(event.get("home_team")), _norm_team(event.get("away_team")))
+        second_matches = second_index.get(pair, [])
+        report["source"]["independent_cross_check"] = {
+            "provider": "TheSportsDB",
+            "status": "MATCHED" if second_matches else "NO_MATCH",
+            "matches": second_matches[:2],
+            "note": "Independent schedule metadata only; not independent live-score confirmation.",
+        }
+        report["analyst"]["calculations"]["feed_enrichment"] = {
+            "summary_feed_connected": bool(summary),
+            "play_description_available": bool(play_description),
+            "independent_schedule_match": bool(second_matches),
+        }
+        reports.append(report)
+
+    live_count = sum(1 for report in reports if report["is_live"])
+    _LAST_INGEST = {
+        "status": "CONNECTED" if any(r["status"] == "CONNECTED" for r in league_results) else "NO_PROVIDER_DATA",
+        "retrieved_at": retrieved.isoformat(),
+        "events_seen": len(normalized),
+        "reports_written": len(reports),
+        "live_events": live_count,
+        "provider_errors": errors,
+        "leagues_connected": [r["league"] for r in league_results if r["status"] == "CONNECTED"],
+        "secondary_provider": second_feed["status"],
+        "secondary_events_seen": len(second_events),
+    }
+    return {**_LAST_INGEST, "reports": reports[:50], "reports_returned": min(len(reports), 50),
+            "agent_pipeline": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
+            "note": "Scores and play details are only populated when the upstream public feed supplies them. Video is not ingested by this endpoint."}
+
+
+@router.get("/ingest/status")
+def ingestion_status() -> dict[str, Any]:
+    return {
+        **_LAST_INGEST,
+        "source": "ESPN public scoreboard + TheSportsDB independent daily schedule",
+        "schedule": "BEST_EFFORT_EVERY_5_MINUTES_WHILE_SERVICE_AWAKE",
+        "automatic_recurring_schedule": True,
+        "secondary_provider": "TheSportsDB",
+    }
+
+
+THESPORTSDB_BASE = "https://www.thesportsdb.com/api/v1/json/123"
+
+def _norm_team(value: str | None) -> str:
+    import re
+    return re.sub(r"[^a-z0-9]", "", (value or "").lower())
+
+async def fetch_thesportsdb_day(client: httpx.AsyncClient, sport_name: str | None = None) -> dict[str, Any]:
+    """Independent schedule metadata source; free tier is not a live-score feed."""
+    day = datetime.now(timezone.utc).date().isoformat()
+    params: dict[str, str] = {"d": day}
+    if sport_name:
+        params["s"] = sport_name
+    try:
+        response = await client.get(f"{THESPORTSDB_BASE}/eventsday.php", params=params)
+        response.raise_for_status()
+        payload = response.json()
+        events = payload.get("events") or []
+        normalized = []
+        for item in events:
+            normalized.append({
+                "provider": "TheSportsDB",
+                "provider_event_id": item.get("idEvent"),
+                "sport": item.get("strSport"),
+                "league": item.get("strLeague"),
+                "home_team": item.get("strHomeTeam"),
+                "away_team": item.get("strAwayTeam"),
+                "event_name": item.get("strEvent"),
+                "date": item.get("dateEvent"),
+                "time": item.get("strTime"),
+                "venue": item.get("strVenue"),
+                "status": "SCHEDULE_METADATA_ONLY",
+                "source_url": f"{THESPORTSDB_BASE}/eventsday.php",
+            })
+        return {"status": "CONNECTED", "provider": "TheSportsDB", "events": normalized}
+    except (httpx.HTTPError, ValueError):
+        return {"status": "UPSTREAM_UNAVAILABLE", "provider": "TheSportsDB", "events": []}
+
+async def periodic_ingestion_loop() -> None:
+    """Best-effort five-minute polling while this web process is awake."""
+    while True:
+        try:
+            await run_ingestion(max_events=200)
+        except Exception:
+            pass
+        await asyncio.sleep(300)
+
+
+from html.parser import HTMLParser
+
+NETWORK_SOURCES: dict[str, dict[str, str]] = {
+    "NBC": {"kind": "official_schedule", "url": "https://www.nbcsports.com/watch/schedule"},
+    "ABC": {"kind": "official_schedule_via_espn", "url": "https://www.espn.com/watch/schedule/_/type/upcoming"},
+    "TNT": {"kind": "official_broadcaster_news_and_rights", "url": "https://press.wbd.com/us/brands/tnt-sports"},
+    "TBS": {"kind": "official_broadcaster_news_and_rights", "url": "https://press.wbd.com/us/brands/tnt-sports"},
+}
+DISCOVERY_AGGREGATORS = {
+    "SportsMediaWatch": "https://www.sportsmediawatch.com/tv-schedules/",
+}
+
+
+class _VisibleText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"script", "style", "noscript", "svg"}:
+            self.skip += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style", "noscript", "svg"} and self.skip:
+            self.skip -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not self.skip:
+            value = " ".join(data.split())
+            if value:
+                self.parts.append(value)
+
+
+async def fetch_network_schedule_sources(client: httpx.AsyncClient) -> dict[str, Any]:
+    """Check public network schedule pages and return grounded discovery text/links."""
+    checks: dict[str, Any] = {}
+    urls = {**{k: v["url"] for k, v in NETWORK_SOURCES.items()},
+            **DISCOVERY_AGGREGATORS}
+    async def check(name: str, url: str) -> tuple[str, dict[str, Any]]:
+        try:
+            response = await client.get(url, follow_redirects=True)
+            response.raise_for_status()
+            parser = _VisibleText()
+            parser.feed(response.text)
+            visible = parser.parts
+            return name, {
+                "status": "CONNECTED",
+                "http_status": response.status_code,
+                "source_url": str(response.url),
+                "title_or_schedule_text": visible[:250],
+                "content_type": response.headers.get("content-type"),
+                "data_type": "PUBLIC_LISTING_PAGE_NOT_LIVE_VIDEO",
+            }
+        except (httpx.HTTPError, ValueError):
+            return name, {"status": "UNAVAILABLE", "source_url": url}
+    results = await asyncio.gather(*[check(name, url) for name, url in urls.items()])
+    checks.update(dict(results))
+    return checks
+
+
+@router.get("/network-sources")
+async def network_sources() -> dict[str, Any]:
+    timeout = httpx.Timeout(15.0, connect=6.0)
+    async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": "Mozilla/5.0 LION-BERGAN/1.0"}) as client:
+        checks = await fetch_network_schedule_sources(client)
+    return {
+        "retrieved_at": _utc(),
+        "broadcasters": NETWORK_SOURCES,
+        "discovery_aggregators": DISCOVERY_AGGREGATORS,
+        "checks": checks,
+        "note": "Public schedules and listings only. A page response does not establish playable video access or a live data feed.",
+    }

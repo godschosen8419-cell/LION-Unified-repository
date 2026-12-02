@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.modules import MODULES
+from app.routes import router as integration_router
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.1.1", description="BERGAN gateway foundation for LION Unified Chat.")
@@ -47,3 +48,5 @@ def system_status() -> dict:
 @app.get("/api/v1/system/modules", tags=["system"])
 def system_modules() -> dict:
     return {"modules": MODULES}
+
+app.include_router(integration_router)

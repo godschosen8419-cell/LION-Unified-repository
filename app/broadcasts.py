@@ -89,6 +89,15 @@ def _event_record(event: dict[str, Any], league: str, sport: str) -> dict[str, A
             "source_note": "Upstream broadcast metadata; verify local market and subscription terms.",
         })
     status = (event.get("status") or {}).get("type") or {}
+    scores: dict[str, float] = {}
+    for item in competitors:
+        side = item.get("homeAway")
+        raw_score = item.get("score")
+        if side and raw_score is not None:
+            try:
+                scores[side] = float(raw_score)
+            except (TypeError, ValueError):
+                pass
     links = event.get("links") or []
     event_url = next((x.get("href") for x in links if x.get("rel") and "summary" in x["rel"]), None)
     return {
@@ -100,7 +109,12 @@ def _event_record(event: dict[str, Any], league: str, sport: str) -> dict[str, A
         "home_team": teams.get("home"),
         "away_team": teams.get("away"),
         "status": status.get("name", "UNKNOWN"),
+        "status_state": status.get("state", "unknown"),
         "status_detail": status.get("detail"),
+        "home_score": scores.get("home"),
+        "away_score": scores.get("away"),
+        "period": competition.get("status", {}).get("period"),
+        "clock": competition.get("status", {}).get("displayClock"),
         "broadcasts": outlets,
         "event_url": event_url,
         "video_stream_confirmed": False,
@@ -187,4 +201,135 @@ def broadcast_health() -> dict[str, Any]:
         "licensed_video_provider_connected": False,
         "additional_provider_credentials_required": ["WATCHMODE_API_KEY (optional discovery enrichment)"],
         "video_proxy": False,
+    }
+
+
+_LAST_INGEST: dict[str, Any] = {
+    "status": "NEVER_RUN",
+    "retrieved_at": None,
+    "events_seen": 0,
+    "reports_written": 0,
+    "live_events": 0,
+    "provider_errors": [],
+}
+
+
+@router.post("/ingest/run")
+async def run_ingestion(
+    sport: str | None = Query(default=None, description="Optional sport category"),
+    league: str | None = Query(default=None, description="Optional league key"),
+    max_events: int = Query(default=120, ge=1, le=250),
+) -> dict[str, Any]:
+    """Pull public scoreboards, enrich active games, and send each event through all three agents."""
+    global _LAST_INGEST
+    from app.sports_agents import SportsObservation, ingest_observation
+
+    if not sport and not league:
+        targets = [(s, l) for s, leagues in SPORTS.items() for l in leagues]
+    elif league:
+        mapped = LEAGUE_TO_SPORT.get(league.lower())
+        if not mapped:
+            return {"status": "UNSUPPORTED_LEAGUE", "events_seen": 0, "reports": []}
+        targets = [(mapped, league.lower())]
+    else:
+        key = sport.lower() if sport else ""
+        if key not in SPORTS:
+            return {"status": "UNSUPPORTED_SPORT", "events_seen": 0, "reports": []}
+        targets = [(key, l) for l in SPORTS[key]]
+
+    retrieved = datetime.now(timezone.utc)
+    timeout = httpx.Timeout(12.0, connect=5.0)
+    async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": "LION-BERGAN/1.0"}) as client:
+        league_results = await asyncio.gather(*[
+            _fetch_league(client, s, l, None, 100) for s, l in targets
+        ])
+        normalized = [e for result in league_results for e in result["events"]]
+        normalized = normalized[:max_events]
+
+        async def fetch_summary(event: dict[str, Any]) -> dict[str, Any]:
+            if event.get("status_state") != "in":
+                return {}
+            url = f"{ESPN_BASE}/{event['sport']}/{event['league']}/summary"
+            try:
+                response = await client.get(url, params={"event": event["event_id"]})
+                response.raise_for_status()
+                return response.json()
+            except (httpx.HTTPError, ValueError):
+                return {}
+
+        active = [e for e in normalized if e.get("status_state") == "in"][:30]
+        summaries = await asyncio.gather(*[fetch_summary(e) for e in active])
+        summary_by_id = {e["event_id"]: data for e, data in zip(active, summaries)}
+
+    reports: list[dict[str, Any]] = []
+    errors = [r["league"] for r in league_results if r["status"] != "CONNECTED"]
+    for event in normalized:
+        if not event.get("event_id") or not event.get("home_team") or not event.get("away_team"):
+            continue
+        state = event.get("status_state")
+        status_map = {"pre": "scheduled", "in": "in_progress", "post": "final"}
+        game_status = status_map.get(state, "unknown")
+        detail = str(event.get("status_detail") or "")
+        if "half" in detail.lower():
+            game_status = "halftime"
+        summary = summary_by_id.get(event["event_id"], {})
+        play_description = None
+        plays = summary.get("plays") or {}
+        play_items = plays.get("items", []) if isinstance(plays, dict) else plays
+        if isinstance(play_items, list) and play_items:
+            last_play = play_items[-1]
+            play_description = last_play.get("text") or last_play.get("shortText")
+        scoring = summary.get("scoringPlays") or []
+        if isinstance(scoring, list) and scoring:
+            play_description = scoring[-1].get("text") or play_description
+        report = ingest_observation(SportsObservation(
+            event_id=event["event_id"],
+            sport=event["sport"],
+            league=event["league"],
+            home_team=event["home_team"],
+            away_team=event["away_team"],
+            source_name="ESPN public scoreboard",
+            source_url=f"{ESPN_BASE}/{event['sport']}/{event['league']}/scoreboard",
+            source_type="public_scoreboard",
+            observed_at=retrieved.isoformat(),
+            game_status=game_status,
+            game_clock=event.get("clock"),
+            period=str(event.get("period")) if event.get("period") is not None else None,
+            home_score=event.get("home_score"),
+            away_score=event.get("away_score"),
+            play_description=play_description,
+            raw_reference=event.get("event_url"),
+        ))
+        report["source"]["summary_feed_connected"] = bool(summary)
+        report["source"]["feed_timestamp_type"] = "BERGAN_FETCH_TIME"
+        report["source"]["provider_event_status"] = event.get("status")
+        report["source"]["broadcasts"] = event.get("broadcasts", [])
+        report["analyst"]["calculations"]["feed_enrichment"] = {
+            "summary_feed_connected": bool(summary),
+            "play_description_available": bool(play_description),
+        }
+        reports.append(report)
+
+    live_count = sum(1 for report in reports if report["is_live"])
+    _LAST_INGEST = {
+        "status": "CONNECTED" if any(r["status"] == "CONNECTED" for r in league_results) else "NO_PROVIDER_DATA",
+        "retrieved_at": retrieved.isoformat(),
+        "events_seen": len(normalized),
+        "reports_written": len(reports),
+        "live_events": live_count,
+        "provider_errors": errors,
+        "leagues_connected": [r["league"] for r in league_results if r["status"] == "CONNECTED"],
+    }
+    return {**_LAST_INGEST, "reports": reports[:50], "reports_returned": min(len(reports), 50),
+            "agent_pipeline": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
+            "note": "Scores and play details are only populated when the upstream public feed supplies them. Video is not ingested by this endpoint."}
+
+
+@router.get("/ingest/status")
+def ingestion_status() -> dict[str, Any]:
+    return {
+        **_LAST_INGEST,
+        "source": "ESPN public scoreboard and per-event summary endpoints",
+        "schedule": "ON_DEMAND_ONLY",
+        "automatic_recurring_schedule": False,
     }

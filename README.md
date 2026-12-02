@@ -17,6 +17,13 @@ The registry documents responsibilities and current integration status. It does 
 - `GET /health` — service health.
 - `GET /api/v1/system/status` — safe readiness flags.
 - `GET /api/v1/system/modules` — architecture registry.
+- `GET /api/v1/providers/health` — provider credential readiness.
+- `GET /api/v1/broadcasts/events` — sports schedules and event metadata.
+- `GET /api/v1/broadcasts/network-sources` — public broadcaster listing discovery.
+- `GET /api/v1/broadcasts/ingest/status` — sports-feed ingestion status.
+- `GET /api/v1/sports/agents/status` — three-agent status.
+- `GET /api/v1/sports/reports/latest` — latest agent reports.
+- `GET /docs` — interactive API documentation.
 
 ## Local development
 Python 3.11+:

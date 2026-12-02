@@ -1,0 +1,34 @@
+from fastapi.testclient import TestClient
+from app.main import app
+
+client = TestClient(app)
+
+def test_unified_pipeline_graph_exposes_agent_nodes():
+    response = client.get("/api/v1/intelligence/pipeline/graph")
+    assert response.status_code == 200
+    body = response.json()
+    node_ids = {node["id"] for node in body["nodes"]}
+    assert {"BERGAN", "INGEST", "EVIDENCE", "BAI", "AIOE", "AIDRA", "EIB", "SHI-LANG", "OUTPUT"} <= node_ids
+
+def test_unified_pipeline_status_is_honest_about_storage():
+    response = client.get("/api/v1/intelligence/pipeline/status")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "PARTIALLY_INTEGRATED"
+    assert body["persistent_storage"] in {"CONFIGURED", "NOT_CONFIGURED"}
+
+def test_unified_pipeline_never_invents_a_pick():
+    payload = {
+        "sport": "basketball",
+        "event_id": "test-event",
+        "team_stats": {"points_per_game": 110.0},
+        "opponent_stats": {"points_per_game": 105.0},
+        "odds_decimal": 1.9,
+        "context": {}
+    }
+    response = client.post("/api/v1/intelligence/pipeline/analyze", json=payload)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["governance"]["recommendation_authorized"] is False
+    assert body["analysis"]["overall_verdict"] == "NO_VERIFIED_PICK_IN_THIS_ANALYSIS"
+    assert len(body["agent_messages"]) >= 4

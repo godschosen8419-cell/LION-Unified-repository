@@ -201,3 +201,125 @@ def player_intelligence_status() -> dict[str,Any]:
   "quarterback_metrics":["completions","attempts","completion percentage","passing yards","yards per attempt","touchdowns","interceptions","sacks","pressure rate","time to throw","EPA/play","success rate","CPOE when available"],
   "required_next_step":"Connect licensed/public player, play-by-play, roster, injury-status and tracking feeds plus persistent database storage. Coverage and metric definitions vary by sport and provider."
  }
+
+
+# Longitudinal player development and team-dependency analysis. Career stages
+# are stored separately so college/amateur production is developmental context,
+# not mistaken for current professional ability.
+class CareerSeasonRecord(BaseModel):
+ player_id: str
+ player_name: str
+ sport: str
+ level: str
+ league_or_association: str
+ team_or_school: str
+ season: str
+ age_or_year: Optional[str] = None
+ role_or_position: Optional[str] = None
+ games: Optional[float] = Field(default=None, ge=0)
+ starts: Optional[float] = Field(default=None, ge=0)
+ minutes_or_snaps: Optional[float] = Field(default=None, ge=0)
+ statistics: dict[str,float] = Field(default_factory=dict)
+ advanced_metrics: dict[str,float] = Field(default_factory=dict)
+ awards_or_honors: list[str] = Field(default_factory=list)
+ availability_games_missed: Optional[float] = Field(default=None, ge=0)
+ source_name: str
+ source_url: str
+ source_observed_at: str
+
+class CareerProfileQuery(BaseModel):
+ player_id: str
+ sport: str
+ min_seasons_for_trend: int = Field(default=2, ge=2, le=20)
+
+class PlayerImpactInput(BaseModel):
+ player_id: str
+ team: str
+ sport: str
+ league: str
+ season: str
+ player_contribution_metrics: dict[str,float] = Field(default_factory=dict)
+ team_total_metrics: dict[str,float] = Field(default_factory=dict)
+ replacement_player_metrics: dict[str,float] = Field(default_factory=dict)
+ player_availability_probability: Optional[float] = Field(default=None, ge=0, le=1)
+ role_criticality: Optional[float] = Field(default=None, ge=0, le=1)
+ lineup_context: dict[str,Any] = Field(default_factory=dict)
+ source_name: str
+ source_url: str
+ source_observed_at: str
+
+_CAREER_SEASONS: list[dict[str,Any]] = []
+_PLAYER_IMPACT_SNAPSHOTS: list[dict[str,Any]] = []
+
+@router.post("/career/season")
+def ingest_career_season(record: CareerSeasonRecord) -> dict[str,Any]:
+ row=record.model_dump()
+ row["ingested_at"]=datetime.now(timezone.utc).isoformat()
+ _CAREER_SEASONS.append(row)
+ return {"status":"CAREER_SEASON_RECORDED","player_id":record.player_id,"season":record.season,"level":record.level,"career_season_records":len(_CAREER_SEASONS)}
+
+@router.post("/career/profile")
+def build_career_profile(q: CareerProfileQuery) -> dict[str,Any]:
+ rows=[x for x in _CAREER_SEASONS if x["player_id"]==q.player_id and x["sport"].lower()==q.sport.lower()]
+ if not rows:
+  return {"status":"NO_CAREER_RECORDS","player_id":q.player_id,"message":"No sourced career-season records are stored. Do not infer a player's college or earlier career."}
+ level_order={"youth":0,"high_school":1,"prep":1,"junior":2,"college":3,"ncaa":3,"amateur":3,"professional":4,"pro":4}
+ rows.sort(key=lambda x:(level_order.get(x["level"].lower(),2),x["season"]))
+ metric_names=set().union(*(set(x["statistics"])|set(x["advanced_metrics"]) for x in rows))
+ progression={}
+ for metric in sorted(metric_names):
+  points=[]
+  for x in rows:
+   val=x["advanced_metrics"].get(metric,x["statistics"].get(metric))
+   if val is not None: points.append({"season":x["season"],"level":x["level"],"team_or_school":x["team_or_school"],"value":val})
+  if len(points)>=q.min_seasons_for_trend:
+   progression[metric]={"season_points":points,"first_to_latest_change":round(points[-1]["value"]-points[0]["value"],4)}
+ return {
+  "status":"LONGITUDINAL_PLAYER_CAREER_PROFILE",
+  "player_id":q.player_id,"player_name":rows[-1]["player_name"],"sport":q.sport,
+  "career_seasons":len(rows),"career_timeline":[{"season":x["season"],"level":x["level"],"league_or_association":x["league_or_association"],"team_or_school":x["team_or_school"],"role":x["role_or_position"],"games":x["games"],"starts":x["starts"],"minutes_or_snaps":x["minutes_or_snaps"],"statistics":x["statistics"],"advanced_metrics":x["advanced_metrics"],"availability_games_missed":x["availability_games_missed"],"source":{"name":x["source_name"],"url":x["source_url"],"observed_at":x["source_observed_at"]}} for x in rows],
+  "development_trends":progression,
+  "evaluation_dimensions":["production and efficiency","development by season and competition level","role changes and opportunity","availability and games missed","advanced impact metrics where consistently defined","translation from college/amateur competition to professional level"],
+  "interpretation_guardrails":["Do not compare raw college statistics directly with professional statistics without adjusting for competition, role, pace and rules.","Separate growth from increased playing time or opportunity.","Account for age, injuries, team quality and coaching changes.","A career profile is evidence about demonstrated performance, not a complete measure of character or private mental state."]
+ }
+
+@router.post("/impact/estimate")
+def estimate_player_team_impact(data: PlayerImpactInput) -> dict[str,Any]:
+ if not data.player_contribution_metrics or not data.team_total_metrics or not data.replacement_player_metrics:
+  return {"status":"INSUFFICIENT_IMPACT_INPUTS","required":["player contribution by metric","team production by same metric","replacement/next-man-up production using same definitions","role and lineup context"],"message":"Cannot estimate how much losing this player hurts without comparable replacement and team context."}
+ shares={}; replacement_gaps={}
+ for metric,contribution in data.player_contribution_metrics.items():
+  total=data.team_total_metrics.get(metric)
+  replacement=data.replacement_player_metrics.get(metric)
+  if total is not None and total!=0:
+   shares[metric]=round(contribution/total,4)
+  if replacement is not None:
+   replacement_gaps[metric]=round(contribution-replacement,4)
+ weighted_gap=sum(replacement_gaps.values()) if replacement_gaps else None
+ availability=data.player_availability_probability
+ expected_loss={k:round(v*(1-availability),4) for k,v in replacement_gaps.items()} if availability is not None else None
+ return {
+  "status":"PLAYER_TEAM_IMPACT_ESTIMATE_NOT_WIN_PROBABILITY",
+  "player_id":data.player_id,"team":data.team,"sport":data.sport,"league":data.league,"season":data.season,
+  "team_contribution_shares":shares,
+  "player_vs_replacement_gaps":replacement_gaps,
+  "aggregate_gap_unweighted":weighted_gap,
+  "availability_probability":availability,
+  "availability_adjusted_metric_gaps":expected_loss,
+  "role_criticality_supplied":data.role_criticality,
+  "lineup_context":data.lineup_context,
+  "interpretation":"This is a metric-level contribution and replacement-gap comparison. It is not a causal estimate of points or win probability. A trained sport-specific model must account for interaction effects, replacement minutes, lineup combinations, opponent and game state.",
+  "next_model_features":["on/off impact with lineup controls","replacement-level value","usage and role","teammate interaction effects","team performance with and without player","schedule/opponent adjustment","availability uncertainty"],
+  "source":{"name":data.source_name,"url":data.source_url,"observed_at":data.source_observed_at}
+ }
+
+@router.get("/career/status")
+def career_intelligence_status() -> dict[str,Any]:
+ return {
+  "status":"CAREER_DEVELOPMENT_AND_PLAYER_IMPACT_FRAMEWORK_READY",
+  "career_season_records":len(_CAREER_SEASONS),
+  "impact_snapshots":len(_PLAYER_IMPACT_SNAPSHOTS),
+  "persistent_storage_connected":False,
+  "required_sources":["college and amateur season statistics where applicable","professional season and game logs","advanced metrics with stable definitions","roster, role, injury and availability histories","on/off and lineup impact data","replacement-player statistics"],
+  "important":"This is a data ingestion and analysis framework. It does not yet automatically crawl every college archive or prove every player's complete career history."
+}

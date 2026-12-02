@@ -15,6 +15,7 @@ from app.live_pick_tracking import router as live_pick_tracking_router
 from app.coach_patterns import router as coach_patterns_router
 from app.player_intelligence import router as player_intelligence_router
 from app.broadcasts import router as broadcasts_router, periodic_ingestion_loop
+from app.intelligence_pipeline import router as intelligence_pipeline_router
 from app.trade_monitor import router as trade_monitor_router, periodic_trade_monitor_loop
 from contextlib import asynccontextmanager
 import asyncio
@@ -87,4 +88,5 @@ app.include_router(live_pick_tracking_router)
 app.include_router(coach_patterns_router)
 app.include_router(player_intelligence_router)
 app.include_router(broadcasts_router)
+app.include_router(intelligence_pipeline_router)
 app.include_router(trade_monitor_router)

@@ -261,6 +261,15 @@ async def run_ingestion(
         summaries = await asyncio.gather(*[fetch_summary(e) for e in active])
         summary_by_id = {e["event_id"]: data for e, data in zip(active, summaries)}
 
+    async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0), headers={"User-Agent": "LION-BERGAN/1.0"}) as second_client:
+        second_feed = await fetch_thesportsdb_day(second_client)
+    second_events = second_feed.get("events", [])
+    second_index: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for item in second_events:
+        pair = (_norm_team(item.get("home_team")), _norm_team(item.get("away_team")))
+        if all(pair):
+            second_index.setdefault(pair, []).append(item)
+
     reports: list[dict[str, Any]] = []
     errors = [r["league"] for r in league_results if r["status"] != "CONNECTED"]
     for event in normalized:
@@ -304,9 +313,18 @@ async def run_ingestion(
         report["source"]["feed_timestamp_type"] = "BERGAN_FETCH_TIME"
         report["source"]["provider_event_status"] = event.get("status")
         report["source"]["broadcasts"] = event.get("broadcasts", [])
+        pair = (_norm_team(event.get("home_team")), _norm_team(event.get("away_team")))
+        second_matches = second_index.get(pair, [])
+        report["source"]["independent_cross_check"] = {
+            "provider": "TheSportsDB",
+            "status": "MATCHED" if second_matches else "NO_MATCH",
+            "matches": second_matches[:2],
+            "note": "Independent schedule metadata only; not independent live-score confirmation.",
+        }
         report["analyst"]["calculations"]["feed_enrichment"] = {
             "summary_feed_connected": bool(summary),
             "play_description_available": bool(play_description),
+            "independent_schedule_match": bool(second_matches),
         }
         reports.append(report)
 
@@ -319,6 +337,8 @@ async def run_ingestion(
         "live_events": live_count,
         "provider_errors": errors,
         "leagues_connected": [r["league"] for r in league_results if r["status"] == "CONNECTED"],
+        "secondary_provider": second_feed["status"],
+        "secondary_events_seen": len(second_events),
     }
     return {**_LAST_INGEST, "reports": reports[:50], "reports_returned": min(len(reports), 50),
             "agent_pipeline": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
@@ -329,7 +349,55 @@ async def run_ingestion(
 def ingestion_status() -> dict[str, Any]:
     return {
         **_LAST_INGEST,
-        "source": "ESPN public scoreboard and per-event summary endpoints",
-        "schedule": "ON_DEMAND_ONLY",
-        "automatic_recurring_schedule": False,
+        "source": "ESPN public scoreboard + TheSportsDB independent daily schedule",
+        "schedule": "BEST_EFFORT_EVERY_5_MINUTES_WHILE_SERVICE_AWAKE",
+        "automatic_recurring_schedule": True,
+        "secondary_provider": "TheSportsDB",
     }
+
+
+THESPORTSDB_BASE = "https://www.thesportsdb.com/api/v1/json/123"
+
+def _norm_team(value: str | None) -> str:
+    import re
+    return re.sub(r"[^a-z0-9]", "", (value or "").lower())
+
+async def fetch_thesportsdb_day(client: httpx.AsyncClient, sport_name: str | None = None) -> dict[str, Any]:
+    """Independent schedule metadata source; free tier is not a live-score feed."""
+    day = datetime.now(timezone.utc).date().isoformat()
+    params: dict[str, str] = {"d": day}
+    if sport_name:
+        params["s"] = sport_name
+    try:
+        response = await client.get(f"{THESPORTSDB_BASE}/eventsday.php", params=params)
+        response.raise_for_status()
+        payload = response.json()
+        events = payload.get("events") or []
+        normalized = []
+        for item in events:
+            normalized.append({
+                "provider": "TheSportsDB",
+                "provider_event_id": item.get("idEvent"),
+                "sport": item.get("strSport"),
+                "league": item.get("strLeague"),
+                "home_team": item.get("strHomeTeam"),
+                "away_team": item.get("strAwayTeam"),
+                "event_name": item.get("strEvent"),
+                "date": item.get("dateEvent"),
+                "time": item.get("strTime"),
+                "venue": item.get("strVenue"),
+                "status": "SCHEDULE_METADATA_ONLY",
+                "source_url": f"{THESPORTSDB_BASE}/eventsday.php",
+            })
+        return {"status": "CONNECTED", "provider": "TheSportsDB", "events": normalized}
+    except (httpx.HTTPError, ValueError):
+        return {"status": "UPSTREAM_UNAVAILABLE", "provider": "TheSportsDB", "events": []}
+
+async def periodic_ingestion_loop() -> None:
+    """Best-effort five-minute polling while this web process is awake."""
+    while True:
+        try:
+            await run_ingestion(max_events=200)
+        except Exception:
+            pass
+        await asyncio.sleep(300)

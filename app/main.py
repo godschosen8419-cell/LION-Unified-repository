@@ -10,6 +10,7 @@ from app.agent_rewards import router as agent_rewards_router
 from app.sports_education import router as sports_education_router
 from app.sports_engines import router as sports_engines_router
 from app.shared_mission import router as shared_mission_router
+from app.football_play_analysis import router as football_play_analysis_router
 from app.broadcasts import router as broadcasts_router, periodic_ingestion_loop
 from contextlib import asynccontextmanager
 import asyncio
@@ -72,4 +73,5 @@ app.include_router(agent_rewards_router)
 app.include_router(sports_education_router)
 app.include_router(sports_engines_router)
 app.include_router(shared_mission_router)
+app.include_router(football_play_analysis_router)
 app.include_router(broadcasts_router)

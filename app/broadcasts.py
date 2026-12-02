@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Query
+from app.config import get_settings
 
 router = APIRouter(prefix="/api/v1/broadcasts", tags=["broadcast-discovery"])
 
@@ -145,6 +146,7 @@ async def _fetch_league(client: httpx.AsyncClient, sport: str, league: str,
 def broadcast_catalog() -> dict[str, Any]:
     return {
         "sports": [{"sport": sport, "leagues": leagues} for sport, leagues in SPORTS.items()],
+        "broadcasters_to_monitor": ["ESPN", "ESPN2", "ESPN+", "ABC", "CBS", "FOX", "FS1", "FS2", "NBC", "TNT", "TBS", "truTV", "USA Network", "The CW", "ION", "NFL Network", "NBA TV", "NHL Network", "MLB Network", "SEC Network", "ACC Network", "Big Ten Network", "Peacock", "Paramount+", "Prime Video", "Netflix", "Apple TV+", "Max", "YouTube"],
         "access_labels": ["FREE_OTA", "FREE_STREAM", "PAID_TV", "PAID_STREAM",
                           "BROADCAST_NETWORK_ACCESS_VARIES", "RESTRICTED", "ACCESS_UNCONFIRMED"],
         "provider": "ESPN public scoreboard metadata",
@@ -531,3 +533,91 @@ def match_network_listings(home: str | None, away: str | None,
             "note": "Visible public schedule text match only; not confirmation of video playback or live-score data.",
         }
     return result
+
+
+@router.get("/video-availability")
+async def video_availability(
+    date: str | None = Query(default=None, description="Optional YYYY-MM-DD date"),
+    limit: int = Query(default=100, ge=1, le=250),
+) -> dict[str, Any]:
+    """Discover licensed event viewing options; never proxies or unlocks playback."""
+    settings = get_settings()
+    if not settings.watchmode_api_key:
+        return {
+            "status": "MISSING_CREDENTIALS",
+            "required_environment_variable": "WATCHMODE_API_KEY",
+            "events": [],
+            "video_playback": "NOT_PROVIDED_BY_DISCOVERY_API",
+            "next_step": "Add a Watchmode API key to the Render backend environment, then retry.",
+        }
+    params: dict[str, Any] = {"country": "US", "limit": limit, "include_sources": "true"}
+    if date:
+        params["date"] = date
+    timeout = httpx.Timeout(15.0, connect=6.0)
+    try:
+        async with httpx.AsyncClient(timeout=timeout, headers={
+            "X-API-Key": settings.watchmode_api_key,
+            "Accept": "application/json",
+            "User-Agent": "LION-BERGAN/1.0",
+        }) as client:
+            response = await client.get("https://api.watchmode.com/v1/live-events/", params=params)
+        if response.status_code in (401, 403):
+            return {"status": "INVALID_OR_UNAUTHORIZED_CREDENTIAL", "events": [], "http_status": response.status_code}
+        if response.status_code == 429:
+            return {"status": "RATE_LIMITED", "events": [], "http_status": 429}
+        response.raise_for_status()
+        payload = response.json()
+        raw_events = payload if isinstance(payload, list) else (
+            payload.get("results") or payload.get("events") or payload.get("data") or []
+        )
+        events: list[dict[str, Any]] = []
+        for event in raw_events[:limit]:
+            sources = event.get("sources") or event.get("viewing_options") or []
+            normalized_sources = []
+            for source in sources:
+                requires = source.get("requires_subscription")
+                if requires is False:
+                    access = "FREE_LISTED_NOT_PLAYBACK_VERIFIED"
+                elif requires is True:
+                    access = "SUBSCRIPTION_REQUIRED"
+                else:
+                    access = "ACCESS_UNCONFIRMED"
+                url = source.get("url")
+                if url and urlparse(url).scheme not in {"https", "http"}:
+                    url = None
+                normalized_sources.append({
+                    "platform": source.get("platform"),
+                    "type": source.get("type"),
+                    "url": url,
+                    "requires_subscription": requires,
+                    "access": access,
+                    "refresh_after": source.get("refresh_after"),
+                })
+            events.append({
+                "event_id": event.get("id"),
+                "name": event.get("name") or event.get("title"),
+                "start_time": event.get("start_time") or event.get("date"),
+                "league": event.get("league") or event.get("league_name"),
+                "sport": event.get("sport"),
+                "viewing_options": normalized_sources,
+                "video_playback": "NOT_VERIFIED",
+            })
+        return {
+            "status": "CONNECTED",
+            "provider": "Watchmode",
+            "country": "US",
+            "retrieved_at": _utc(),
+            "count": len(events),
+            "events": events,
+            "limitations": [
+                "Watchmode returns schedules and provider links, not video playback or live scores.",
+                "A listed link is not proof that playback will start.",
+                "A false subscription flag means the provider lists it without a subscription; it does not guarantee free access in every location or device.",
+            ],
+        }
+    except httpx.TimeoutException:
+        return {"status": "UPSTREAM_TIMEOUT", "events": []}
+    except httpx.HTTPStatusError as exc:
+        return {"status": "UPSTREAM_ERROR", "http_status": exc.response.status_code, "events": []}
+    except (httpx.HTTPError, ValueError):
+        return {"status": "UPSTREAM_UNAVAILABLE", "events": []}

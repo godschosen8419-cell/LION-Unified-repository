@@ -3,9 +3,27 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.modules import MODULES
+from app.routes import router as integration_router
+from app.sports_agents import router as sports_agents_router
+from app.broadcasts import router as broadcasts_router, periodic_ingestion_loop
+from contextlib import asynccontextmanager
+import asyncio
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.1.1", description="BERGAN gateway foundation for LION Unified Chat.")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(periodic_ingestion_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+app = FastAPI(title=settings.app_name, version="0.2.0", description="BERGAN gateway and sports feed integration for LION Unified Chat.", lifespan=lifespan)
 if settings.allowed_origins:
     app.add_middleware(
         CORSMiddleware,
@@ -47,3 +65,7 @@ def system_status() -> dict:
 @app.get("/api/v1/system/modules", tags=["system"])
 def system_modules() -> dict:
     return {"modules": MODULES}
+
+app.include_router(integration_router)
+app.include_router(sports_agents_router)
+app.include_router(broadcasts_router)

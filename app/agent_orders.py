@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter
 
 router = APIRouter(prefix="/api/v1/sports/agents", tags=["agent-command"])
-ORDER_VERSION = "1.1"
+ORDER_VERSION = "1.2"
 
 STANDING_ORDERS: list[dict[str, Any]] = [
     {
@@ -65,6 +65,15 @@ STANDING_ORDERS: list[dict[str, Any]] = [
         "report_when": ["event_discovered", "research_cycle_complete", "material_evidence_change", "forecast_ready_for_validation", "no_forecast", "source_failure", "no_change"]
     },
     {
+        "command_id": "TEN_SEASON_BLIND_HISTORY_AND_PLAYER_CAREER_STUDY",
+        "priority": "CRITICAL",
+        "assigned_to": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
+        "instruction": "Use the 2015-16 through 2024-25 seasons as the initial ten-season historical study window for supported leagues. For each historical game, freeze a pregame prediction cutoff and let the agents see only information available by that cutoff. Research player career histories from their earliest reliably sourced competitive records, including high-school/prep, junior, college/amateur and professional levels where available; preserve each level separately and attach dates, teams, roles, opportunity, statistics and source provenance. Build team, coach, player, roster, injury and matchup profiles using only data published before each game's cutoff. Each agent independently records a pick or NO_PICK, reasoning, evidence, confidence basis and probability only when a validated model supplies one. Lock and timestamp all forecasts before the outcome is revealed. An outcome adjudicator then reveals the final result and scores the forecasts. Audit selection, team/player/coach, league, favorite/underdog, home/away, market, recency and missing-data bias; test for look-ahead leakage, survivorship bias, class imbalance and overfitting. Report sample counts, accuracy with uncertainty, abstention rate, Brier score/log loss/calibration only when genuine probabilities exist, and performance by season and league. Compare with simple baselines and timestamped market prices where available. Tune only on earlier training/validation seasons; reserve the latest season as a chronological holdout and never tune against it. Version every parameter set and preserve the original locked picks. Do not claim the agents have learned or improved until a repeatable dataset, training/evaluation routine, stored model artifact and out-of-sample result exist. If historical data is not connected or is incomplete, report exactly what is missing rather than inventing coverage.",
+        "study_window": "2015-16 through 2024-25",
+        "career_history": "earliest reliable record available, including amateur and professional levels",
+        "report_when": ["season_dataset_ready", "career_profile_updated", "blind_pick_locked", "outcome_revealed_after_lock", "bias_audit_complete", "holdout_evaluated", "data_leakage_found", "insufficient_sample", "missing_history", "no_pick"]
+    },
+    {
         "command_id": "REPORT_OR_ESCALATE",
         "priority": "CRITICAL",
         "assigned_to": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
@@ -93,6 +102,7 @@ REPORT_SCHEMA: dict[str, Any] = {
         "On every poll, seek currently live events across supported leagues and synchronize LIVE_OBSERVER, MATHEMATICAL_ANALYST and INDEPENDENT_VERIFIER on the same timestamped event packet; prioritize live games and report NO_LIVE_EVENTS when none are active.",
         "A synchronized report means each agent contributes a distinct, traceable result for the same event; it does not imply separate autonomous worker processes unless worker infrastructure is deployed.",
         "Historical profiles and coach tendencies are model features, not direct win probabilities; only calibrated, backtested sport/market models may produce forecast probabilities.",
+        "Initial historical study window is 2015-16 through 2024-25; player career research reaches earlier than that window where reliable records exist. Every historical pick must be blind to the outcome until the forecast is locked.",
         "Agents may analyze and recommend; they may not place bets or move money.",
     ],
 }

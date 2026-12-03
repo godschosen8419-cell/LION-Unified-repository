@@ -2,7 +2,7 @@ name: Build LION Android APK
 
 on:
   push:
-    branches: [android-client]
+    branches: [main, android-client]
   pull_request:
     branches: [main]
   workflow_dispatch:

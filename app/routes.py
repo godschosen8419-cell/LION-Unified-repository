@@ -1,5 +1,6 @@
 """Additive BERGAN provider adapters. No demo data is returned as live."""
 import os
+import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
@@ -33,39 +34,73 @@ def providers_health() -> dict[str, Any]:
 @router.get("/v1/market/events", tags=["markets"], include_in_schema=False)
 async def market_events(
     sport: str = Query("americanfootball_nfl", min_length=3, max_length=80),
+    sports: str | None = Query(default=None, max_length=500,
+                               description="Comma-separated Odds API sport keys; overrides sport"),
     regions: str = Query("us", min_length=2, max_length=40),
     markets: str = Query("h2h,spreads,totals", min_length=2, max_length=100),
 ) -> dict[str, Any]:
+    """Fetch real bookmaker markets for one or more sports; never label empty/demo data live."""
     key = os.getenv("ODDS_API_KEY", "").strip()
     now = _utc()
     if not key:
         return {"status": "MISSING_CREDENTIALS", "provider": "the_odds_api",
+                "events": [], "sports": [], "retrieved_at": now, "is_live": False}
+
+    sport_keys = list(dict.fromkeys(
+        item.strip() for item in (sports.split(",") if sports else [sport]) if item.strip()
+    ))
+    if not sport_keys:
+        return {"status": "INVALID_SPORT_LIST", "provider": "the_odds_api",
                 "events": [], "retrieved_at": now, "is_live": False}
-    url = f"https://api.the-odds-api.com/v4/sports/{sport}/odds/"
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=4.0)) as client:
+
+    async def fetch_one(client: httpx.AsyncClient, sport_key: str) -> dict[str, Any]:
+        url = f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds/"
+        try:
             response = await client.get(url, params={
                 "apiKey": key, "regions": regions, "markets": markets, "oddsFormat": "american"
             })
-        if response.status_code == 401:
-            status = "FAILED"
-        elif response.status_code == 429:
-            status = "RATE_LIMITED"
-        elif response.status_code >= 500:
-            status = "DEGRADED"
-        else:
+            if response.status_code == 401:
+                return {"sport": sport_key, "status": "INVALID_CREDENTIALS", "events": []}
+            if response.status_code == 429:
+                return {"sport": sport_key, "status": "RATE_LIMITED", "events": []}
+            if response.status_code >= 500:
+                return {"sport": sport_key, "status": "UPSTREAM_ERROR", "events": []}
             response.raise_for_status()
-            return {"status": "CONNECTED", "provider": "the_odds_api",
-                    "events": response.json(), "retrieved_at": _utc(), "is_live": True,
+            payload = response.json()
+            if not isinstance(payload, list):
+                return {"sport": sport_key, "status": "INVALID_PROVIDER_PAYLOAD", "events": []}
+            return {"sport": sport_key, "status": "CONNECTED", "events": payload,
                     "requests_remaining": response.headers.get("x-requests-remaining")}
-        return {"status": status, "provider": "the_odds_api", "events": [],
-                "retrieved_at": _utc(), "is_live": False, "upstream_http_status": response.status_code}
-    except httpx.TimeoutException:
-        return {"status": "DEGRADED", "provider": "the_odds_api", "events": [],
-                "retrieved_at": now, "is_live": False, "error": "upstream_timeout"}
-    except (httpx.HTTPError, ValueError):
-        return {"status": "FAILED", "provider": "the_odds_api", "events": [],
-                "retrieved_at": now, "is_live": False, "error": "upstream_request_failed"}
+        except httpx.TimeoutException:
+            return {"sport": sport_key, "status": "TIMEOUT", "events": []}
+        except (httpx.HTTPError, ValueError):
+            return {"sport": sport_key, "status": "FAILED", "events": []}
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=4.0)) as client:
+            results = await asyncio.gather(*(fetch_one(client, item) for item in sport_keys))
+        events = []
+        for result in results:
+            for event in result["events"]:
+                if isinstance(event, dict):
+                    events.append({**event, "sport_key": result["sport"]})
+        connected = [item for item in results if item["status"] == "CONNECTED"]
+        status = "CONNECTED" if connected else (
+            "MISSING_CREDENTIALS" if all(x["status"] == "INVALID_CREDENTIALS" for x in results)
+            else "DEGRADED"
+        )
+        return {
+            "status": status, "provider": "the_odds_api", "sports": sport_keys,
+            "sport_results": [{k: v for k, v in item.items() if k != "events"} for item in results],
+            "events": events, "event_count": len(events), "retrieved_at": _utc(),
+            "is_live": bool(connected), "markets_requested": markets,
+            "requests_remaining": next((x.get("requests_remaining") for x in reversed(results)
+                                        if x.get("requests_remaining") is not None), None),
+        }
+    except Exception:
+        # Do not leak credentials, request URLs, or upstream response bodies.
+        return {"status": "FAILED", "provider": "the_odds_api", "sports": sport_keys,
+                "events": [], "retrieved_at": now, "is_live": False}
 
 @router.get("/api/v1/weather/current", tags=["weather"])
 @router.get("/v1/weather/current", tags=["weather"], include_in_schema=False)

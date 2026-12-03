@@ -179,7 +179,34 @@ async def verify_providers() -> dict[str, Any]:
             checks.append({"id": "sportsdataio", "status": "TIMEOUT", "authenticated": False})
         except httpx.HTTPError:
             checks.append({"id": "sportsdataio", "status": "NETWORK_ERROR", "authenticated": False})
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not gemini_key:
+        checks.append({"id": "google_gemini", "status": "MISSING_CREDENTIALS", "authenticated": False})
+    else:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
+                response = await client.get(
+                    "https://generativelanguage.googleapis.com/v1beta/models",
+                    headers={"X-goog-api-key": gemini_key})
+            if response.status_code == 200:
+                checks.append({"id": "google_gemini", "status": "CONNECTED",
+                               "authenticated": True, "http_status": 200,
+                               "verification": "models_catalog_read"})
+            elif response.status_code in (401, 403):
+                checks.append({"id": "google_gemini", "status": "INVALID_OR_UNAUTHORIZED_KEY",
+                               "authenticated": False, "http_status": response.status_code})
+            elif response.status_code == 429:
+                checks.append({"id": "google_gemini", "status": "RATE_LIMITED",
+                               "authenticated": True, "http_status": 429})
+            else:
+                checks.append({"id": "google_gemini", "status": "UPSTREAM_ERROR",
+                               "authenticated": False, "http_status": response.status_code})
+        except httpx.TimeoutException:
+            checks.append({"id": "google_gemini", "status": "TIMEOUT", "authenticated": False})
+        except httpx.HTTPError:
+            checks.append({"id": "google_gemini", "status": "NETWORK_ERROR", "authenticated": False})
+
     return {"retrieved_at": _utc(), "checks": checks,
             "all_authenticated": bool(checks) and all(x.get("authenticated") for x in checks),
-            "note": "HTTP 200 confirms credential acceptance for the tested endpoint only."}
+            "note": "HTTP 200 confirms provider authentication only; a separate generation request is required to verify model inference."}
 

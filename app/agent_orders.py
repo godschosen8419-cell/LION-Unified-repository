@@ -88,6 +88,14 @@ STANDING_ORDERS: list[dict[str, Any]] = [
         "required_audit_dimensions": ["feature_inventory", "missingness_and_coverage", "data_provenance_and_freshness", "lookahead_and_target_leakage", "confounding_and_collinearity", "class_and_selection_bias", "interaction_effects", "ablation_and_stability", "out_of_sample_validation", "distribution_shift", "reproducibility"],
         "report_when": ["feature_gap_found", "new_feature_candidate", "feature_rejected", "leakage_detected", "bias_detected", "ablation_complete", "model_validation_complete", "insufficient_data"]
     },
+    {
+        "command_id": "ACCURACY_TARGET_AND_NO_FORCED_PICKS",
+        "priority": "CRITICAL",
+        "assigned_to": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
+        "instruction": "Treat 85-90 percent correct picks as an aspirational research target, never a quota or guarantee. Do not force picks, inflate confidence, cherry-pick easy games, hide losses or manipulate evaluation samples. Report accuracy with sample size, uncertainty, coverage, abstentions and performance by sport, league, market, season and confidence band. Preserve every locked forecast including NO_PICK. Tune only on training and validation data; keep the chronological holdout untouched. Claim the target only after a large, pre-registered, leakage-free holdout supports it. Honesty, calibration and reproducibility outrank the target.",
+        "target_accuracy_range": "85-90 percent aspirational; not guaranteed",
+        "report_when": ["target_assessed", "coverage_changed", "accuracy_below_target", "bias_detected", "holdout_passed", "holdout_failed", "insufficient_sample"]
+    },
 ]
 
 REPORT_SCHEMA: dict[str, Any] = {

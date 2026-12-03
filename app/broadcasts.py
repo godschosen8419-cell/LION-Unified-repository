@@ -44,6 +44,11 @@ def _utc() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _mapping(value: Any) -> dict[str, Any]:
+    """Return nested provider data only when it is an object."""
+    return value if isinstance(value, dict) else {}
+
+
 def _access_class(broadcast: dict[str, Any]) -> str:
     """Conservative classification; unknown is never mislabeled free."""
     names = " ".join(str(broadcast.get(k, "")) for k in ("market", "media", "type", "name")).lower()
@@ -66,7 +71,7 @@ def _event_record(event: dict[str, Any], league: str, sport: str) -> dict[str, A
     teams: dict[str, str] = {}
     for item in competitors:
         side = item.get("homeAway")
-        team = item.get("team") or {}
+        team = _mapping(item.get("team"))
         if side:
             teams[side] = team.get("displayName") or team.get("name") or "Unknown"
     broadcasts = competition.get("broadcasts") or []
@@ -75,10 +80,12 @@ def _event_record(event: dict[str, Any], league: str, sport: str) -> dict[str, A
     outlets: list[dict[str, Any]] = []
     for item in broadcasts:
         names = item.get("names") or []
+        media = _mapping(item.get("media"))
+        market = _mapping(item.get("market"))
         outlet_name = ", ".join(str(n) for n in names) if names else (
-            item.get("media", {}).get("shortName") or item.get("name") or "Broadcast listing"
+            media.get("shortName") or item.get("name") or "Broadcast listing"
         )
-        urls = item.get("market", {}).get("url") or item.get("url")
+        urls = market.get("url") or item.get("url")
         watch_url = urls if isinstance(urls, str) else None
         if watch_url and urlparse(watch_url).scheme not in {"https", "http"}:
             watch_url = None
@@ -86,10 +93,11 @@ def _event_record(event: dict[str, Any], league: str, sport: str) -> dict[str, A
             "name": outlet_name,
             "access": _access_class(item),
             "watch_url": watch_url,
-            "region": item.get("market", {}).get("type") or item.get("market", {}).get("displayName"),
+            "region": market.get("type") or market.get("displayName") or (item.get("market") if isinstance(item.get("market"), str) else None),
             "source_note": "Upstream broadcast metadata; verify local market and subscription terms.",
         })
-    status = (event.get("status") or {}).get("type") or {}
+    status = _mapping(_mapping(event.get("status")).get("type"))
+    competition_status = _mapping(competition.get("status"))
     scores: dict[str, float] = {}
     for item in competitors:
         side = item.get("homeAway")
@@ -114,8 +122,8 @@ def _event_record(event: dict[str, Any], league: str, sport: str) -> dict[str, A
         "status_detail": status.get("detail"),
         "home_score": scores.get("home"),
         "away_score": scores.get("away"),
-        "period": competition.get("status", {}).get("period"),
-        "clock": competition.get("status", {}).get("displayClock"),
+        "period": competition_status.get("period"),
+        "clock": competition_status.get("displayClock"),
         "broadcasts": outlets,
         "event_url": event_url,
         "video_stream_confirmed": False,

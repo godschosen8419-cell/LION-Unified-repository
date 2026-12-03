@@ -1,0 +1,27 @@
+name: Keep LION live feeds awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lion-live-feed-keepalive
+  cancel-in-progress: true
+
+jobs:
+  keep-backend-awake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Wake BERGAN and verify health
+        shell: bash
+        run: |
+          set -euo pipefail
+          response="$(curl --fail --silent --show-error --max-time 45 \
+            https://lion-bergan-backend.onrender.com/health)"
+          echo "$response"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("status") == "ok", d; print("BERGAN health check passed")' "$response"

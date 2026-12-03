@@ -7,6 +7,47 @@ from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/v1/sports/command", tags=["shared-mission"])
 
+TRAINING_MANDATE = {
+ "mandate_id": "LION_CONTINUOUS_EVIDENCE_TRAINING_2010_2025",
+ "version": "1.0.0",
+ "issued_at": "2026-12-03",
+ "scope": "All registered LION software modules and agents; NFL historical program is the first shared training track, with reusable evaluation standards for other sports.",
+ "mission": "Continuously acquire authorized evidence, learn from chronologically valid historical data, evaluate predictions against untouched outcomes, communicate findings, and improve only through reproducible tests.",
+ "global_rules": [
+  "No agent may claim training, research, a live connection, or completed work without a recorded run, source lineage, timestamps, and results.",
+  "Historical predictors must not receive the target game's final score, post-game statistics, or future-dated information before a prediction is frozen.",
+  "Separate data acquisition, feature construction, prediction, outcome evaluation, and model selection.",
+  "Use chronological walk-forward validation; preserve a final untouched holdout.",
+  "Report coverage, missingness, baselines, calibration, uncertainty, and negative results. Never silently omit difficult games.",
+  "Share versioned findings and counter-evidence through SHI-LANG; preserve dissent and verifier vetoes.",
+  "AIOE may propose improvements; AIDRA must provide a reviewed patch and regression evidence. No unreviewed self-modifying production code.",
+  "Do not place wagers or move money automatically. EIB blocks unsupported recommendations."
+ ],
+ "assignments": [
+  {"module":"BERGAN","work":"Own the canonical work queue, source adapters, game identity mapping, durable run records, source timestamps, and cross-module orchestration.","deliverables":["versioned datasets and hashes","per-run state and logs","provider health probes","persistent agent handoff records"]},
+  {"module":"BAI","work":"Build independent sport-specific mathematical models and NFL pregame feature research from prior games only.","deliverables":["baseline and candidate models","feature definitions and lineage","walk-forward probability forecasts","reproducible model artifacts"]},
+  {"module":"AIOE","work":"Evaluate feature quality, calibration, drift, error clusters, and model changes without tuning on the final holdout.","deliverables":["out-of-sample diagnostics","ranked improvement proposals","ablation and sensitivity reports"]},
+  {"module":"AIDRA","work":"Audit data and code failures, create repair proposals, run regression and leakage tests, and report verified fixes.","deliverables":["failure reports","reviewable patches","test logs and regression evidence"]},
+  {"module":"EIB","work":"Enforce evidence, timestamp, holdout, calibration, privacy, and human-review gates across all outputs.","deliverables":["gate decisions","audit trail","explicit block reasons"]},
+  {"module":"SHI-LANG","work":"Carry all assignments, datasets, findings, disagreements, model versions, and test evidence between agents in versioned envelopes.","deliverables":["traceable agent messages","acknowledgements","cross-module handoff status"]},
+  {"module":"LIVE_OBSERVER","work":"Validate current authorized feeds separately from historical training; never mix post-kickoff observations into pregame forecasts.","deliverables":["timestamped source observations","freshness and provenance checks"]},
+  {"module":"ANDROID","work":"Expose actual queue state, run progress, source coverage, model versions, failed checks, and completed reports without labeling planned work as completed.","deliverables":["training status UI","module health UI","auditable run summaries"]}
+ ],
+ "first_training_track": {
+  "sport":"American football",
+  "league":"NFL",
+  "seasons_inclusive":[2010,2025],
+  "markets":["moneyline","spread","total"],
+  "protocol":"chronological walk-forward, pregame-only prediction snapshots, outcome join after prediction freeze",
+  "historical_plan":"docs/HISTORICAL_BLIND_BACKTEST.md"
+ },
+ "execution_truth": {
+  "directive_published": True,
+  "worker_execution_confirmed": False,
+  "reason": "This API publishes the system-wide mandate and assignments. It does not itself start independent background model workers. A durable queue, worker processes, data loaders, and run telemetry must be implemented and verified before agents can be reported as actively training."
+ }
+}
+
 SHARED_DIRECTIVE = {
  "directive_id":"ONE_MISSION_BEST_EVIDENCE",
  "authority":"SYSTEM_WIDE_STANDING_DIRECTIVE",
@@ -54,6 +95,10 @@ class FatherCoreReview(BaseModel):
 @router.get("/directive")
 def get_shared_directive() -> dict[str, Any]:
  return {"status":"ACTIVE_DIRECTIVE_DEFINED","issued_at":datetime.now(timezone.utc).isoformat(),**SHARED_DIRECTIVE}
+
+@router.get("/training/mandate")
+def get_training_mandate() -> dict[str, Any]:
+ return {"status":"MANDATE_PUBLISHED","retrieved_at":datetime.now(timezone.utc).isoformat(),**TRAINING_MANDATE}
 
 @router.post("/father-core/review")
 def prepare_father_core_review(payload: FatherCoreReview) -> dict[str, Any]:

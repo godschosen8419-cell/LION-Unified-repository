@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter
 
 router = APIRouter(prefix="/api/v1/sports/agents", tags=["agent-command"])
-ORDER_VERSION = "1.2"
+ORDER_VERSION = "1.3"
 
 STANDING_ORDERS: list[dict[str, Any]] = [
     {
@@ -80,6 +80,14 @@ STANDING_ORDERS: list[dict[str, Any]] = [
         "instruction": "Every monitoring cycle must produce a structured acknowledgement: completed, partial, blocked or failed. Include event, source, source timestamp, retrieval timestamp, findings, confidence basis and next action. Never silently discard an error.",
         "report_when": ["cycle_complete", "partial_result", "blocked", "error", "no_live_events"],
     },
+    {
+        "command_id": "MATHEMATICAL_ALGORITHM_AND_MISSING_VARIABLE_AUDIT",
+        "priority": "CRITICAL",
+        "assigned_to": ["MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
+        "instruction": "For every supported sport, league, market and forecast task, perform a documented feature and algorithm audit before modeling. Inventory candidate variables and mark each as observed, derived, unavailable, unreliable or not applicable; record definition, units, source, timestamp, missingness, coverage, leakage risk and expected direction only when justified. Systematically test relevant factors rather than assuming a universal list: sport/market rules and scoring; team and player strength; opponent-adjusted rates; pace/possessions/plays; lineups, roles, substitutions and replacement quality; injuries and availability with source certainty; player development and career stage; coaching decisions and scheme interactions; rest, travel, time zones and schedule congestion; venue, surface and weather; home advantage; officiating where reliable; game state and matchup interactions; market price, vig and line movement; and data-quality or source-disagreement indicators. Discover additional variables through exploratory analysis on training data only, domain review and ablation tests. Use sport- and market-specific models; compare simple baselines with regularized models and appropriate nonlinear or interaction models. Use chronological and grouped validation to prevent future leakage and repeated-player/team leakage. Check confounding, multicollinearity, class imbalance, selection bias, survivorship bias, distribution shift, missing-not-at-random data, overfitting and multiple-testing false discoveries. Evaluate each feature with ablation, permutation or other suitable importance methods and stability across seasons; feature importance is not causation. Keep a complete experiment log, model version, data cutoff, code/version, parameters, sample counts and reproducible metrics. Reject variables that do not improve out-of-sample performance or are not reliably available. Report overlooked variables, their evidence, whether they change forecasts, and what data is needed. Never optimize to an accuracy target by forcing picks or changing the test set.",
+        "required_audit_dimensions": ["feature_inventory", "missingness_and_coverage", "data_provenance_and_freshness", "lookahead_and_target_leakage", "confounding_and_collinearity", "class_and_selection_bias", "interaction_effects", "ablation_and_stability", "out_of_sample_validation", "distribution_shift", "reproducibility"],
+        "report_when": ["feature_gap_found", "new_feature_candidate", "feature_rejected", "leakage_detected", "bias_detected", "ablation_complete", "model_validation_complete", "insufficient_data"]
+    },
 ]
 
 REPORT_SCHEMA: dict[str, Any] = {
@@ -102,7 +110,7 @@ REPORT_SCHEMA: dict[str, Any] = {
         "On every poll, seek currently live events across supported leagues and synchronize LIVE_OBSERVER, MATHEMATICAL_ANALYST and INDEPENDENT_VERIFIER on the same timestamped event packet; prioritize live games and report NO_LIVE_EVENTS when none are active.",
         "A synchronized report means each agent contributes a distinct, traceable result for the same event; it does not imply separate autonomous worker processes unless worker infrastructure is deployed.",
         "Historical profiles and coach tendencies are model features, not direct win probabilities; only calibrated, backtested sport/market models may produce forecast probabilities.",
-        "Initial historical study window is 2015-16 through 2024-25; player career research reaches earlier than that window where reliable records exist. Every historical pick must be blind to the outcome until the forecast is locked.",
+        "Initial historical study window is 2015-16 through 2024-25; player career research reaches earlier than that window where reliable records exist. Every historical pick must be blind to the outcome until the forecast is locked.",\n        "Every model must inventory candidate variables, test missingness, interactions, leakage, confounding, bias, feature stability and out-of-sample value; do not assume the current feature list is complete.",
         "Agents may analyze and recommend; they may not place bets or move money.",
     ],
 }

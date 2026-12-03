@@ -116,7 +116,8 @@ def _event_record(event: dict[str, Any], league: str, sport: str) -> dict[str, A
                 scores[side] = float(raw_score)
             except (TypeError, ValueError):
                 pass
-    links = event.get("links") or []
+    raw_links = event.get("links")
+    links = [x for x in raw_links if isinstance(x, dict)] if isinstance(raw_links, list) else []
     event_url = next((x.get("href") for x in links if x.get("rel") and "summary" in x["rel"]), None)
     return {
         "event_id": str(event.get("id") or ""),

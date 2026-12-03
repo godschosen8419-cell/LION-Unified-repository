@@ -1,4 +1,4 @@
-from types import SimpleNamespace
+import asyncio
 
 import pytest
 
@@ -54,8 +54,7 @@ def test_event_record_normalizes_valid_competitors_and_broadcasts() -> None:
     assert record["event_url"] == "https://example.com/event"
 
 
-@pytest.mark.asyncio
-async def test_market_events_fetches_each_requested_sport(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_market_events_fetches_each_requested_sport(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ODDS_API_KEY", "test-key")
     requested_urls: list[str] = []
 
@@ -84,12 +83,12 @@ async def test_market_events_fetches_each_requested_sport(monkeypatch: pytest.Mo
             return FakeResponse()
 
     monkeypatch.setattr(routes.httpx, "AsyncClient", FakeClient)
-    result = await routes.market_events(
+    result = asyncio.run(routes.market_events(
         sport="americanfootball_nfl",
         sports="americanfootball_nfl,basketball_nba,icehockey_nhl",
         regions="us",
         markets="h2h,spreads,totals",
-    )
+    ))
     assert result["status"] == "CONNECTED"
     assert result["is_live"] is True
     assert result["sports"] == [

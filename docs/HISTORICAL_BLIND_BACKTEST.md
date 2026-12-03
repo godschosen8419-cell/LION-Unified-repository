@@ -1,35 +1,77 @@
-# LION Historical Blind Backtest — 2015–2025
+# LION NFL Historical Blind Backtest — 2010–2025
 
-## Objective
-Evaluate pre-game forecasts for NFL and NHL games over the 2015–2025 seasons without allowing the prediction process to see final scores, post-game statistics, or other outcome-derived fields. This is a chronological backtest, not a claim that an agent literally watched every broadcast.
+## Objective and scope
+
+Score every available NFL regular-season and postseason game from the 2010 through 2025 seasons. Each forecast must be frozen before kickoff. The prediction process must not receive that game's final score, post-game box score, or any other outcome-derived field. The evaluator may join the outcome only after the forecast is immutable.
+
+This is a statistical historical replay, not a claim that an agent literally watched every original broadcast. Historical play-by-play is used to learn prior team/player tendencies and to explain completed games; it is never used as a same-game pre-kickoff feature.
 
 ## Data sources and coverage
-- NFL: nflverse publishes play-by-play data from 1999 onward, plus schedules, player weekly statistics, rosters, depth charts, and weekly injury reports. Use the public nflverse releases and respect their published license/attribution terms. Documentation: https://github.com/nflverse/nflfastR and https://nflreadpy.nflverse.com/api/load_functions/
-- NHL: Sportradar documents historical NHL API coverage back to the 2013 season and notes that official NHL data has been used since 2015. Historical schedules provide game IDs; game summary, boxscore, analytics, and play-by-play feeds are retrieved by game ID. This requires authorized Sportradar credentials and plan entitlements. Documentation: https://developer.sportradar.com/ice-hockey/docs/nhl-ig-historical-data
-- Current BERGAN ESPN scoreboard ingestion is useful for schedule discovery, but scoreboard metadata alone is not a historical player/lineup/odds training dataset.
 
-## Leakage-proof protocol
-1. Define the target seasons as 2015 through 2025 inclusive (11 season labels; ten elapsed years between 2015 and 2025).
-2. Normalize game IDs, teams, players, kickoff/puck-drop times, venues, and season/week identifiers.
-3. Build a strict pre-game feature snapshot for each event. Every feature must have a source timestamp no later than the forecast cutoff. Exclude final scores, post-game box scores, game-derived player stats, and any field populated after kickoff.
-4. Split chronologically: train on earlier seasons, tune on a later validation block, and reserve the newest seasons as an untouched test block. Do not randomly mix games across time.
-5. At each game, generate and persist the prediction before revealing the final result to the evaluator. Update rolling team/player form only after the previous game has completed.
-6. Compare the frozen prediction with the result in a separate evaluator process. Record model version, feature cutoff, source lineage, probability, market, odds timestamp, and outcome.
-7. Report calibration (Brier score, log loss, reliability bins), accuracy, closing-line value where reliable odds exist, ROI after vig, drawdown, and sample size. Report results by season, league, market, and confidence bucket.
-8. Benchmark against simple baselines (home-field advantage, Elo, and market-implied probability where timestamped odds exist). A complex agent is not accepted unless it beats baselines out of sample.
+- NFL schedules, game IDs, kickoff times, venue, final scores and available market fields: nflverse schedule data.
+- NFL play-by-play: nflverse releases, for play tendencies and historical labels/context.
+- Weekly player and team statistics: nflverse data, with each row assigned to its actual game/week and made available only after that game has completed.
+- Rosters, depth charts and injuries: use only archived records with a verifiable publication/observation timestamp. If a historical season lacks a reliable pre-kickoff snapshot, mark the feature unavailable; never backfill it from a later roster or injury report.
+- Sportsbook odds: use only historical snapshots with a timestamp and named bookmaker/market. Closing lines may be evaluated as a separate decision-time scenario only when the model cutoff is explicitly set to that timestamp. Do not pretend a closing line was available earlier in the week.
+
+Primary public data documentation: https://github.com/nflverse/nflverse-data and https://nflreadpy.nflverse.com/api/load_functions/
+
+## Blind, chronological protocol
+
+1. Scored window: all available NFL games in seasons 2010–2025 inclusive. Report exact season, game and market coverage; identify missing records rather than silently dropping them.
+2. Optional warm-up: 2009 history may initialize team strength and rolling form for the first 2010 forecast, but 2009 games are not included in the scored sample.
+3. Establish one canonical game ID, team IDs, home/away designation, scheduled kickoff in UTC, venue and season/week for every game.
+4. For each game, construct a pre-kickoff feature snapshot. A feature is admissible only when its source observation timestamp is at or before the declared forecast cutoff. Previous-game statistics become available only after the previous game is final.
+5. Use strictly chronological, walk-forward training. At each test date, fit only on earlier seasons/games. Never randomly split games across time. Keep the final untouched holdout separate from feature/model selection.
+6. Freeze the prediction record before joining the target outcome. Store game ID, model/version, feature cutoff, source lineage, missingness, probability, market/price snapshot and creation timestamp. Reject duplicate writes and edits to frozen predictions.
+7. A separate evaluator joins final results after the forecast is frozen. The predictor process must not receive the final score or target label for that game.
+8. Repeat for each available game. Publish coverage counts and a per-game audit trail so the system cannot quietly select only favorable examples.
+
+## Feature groups to evaluate
+
+- Team form: prior-game rolling points for/against, point differential, win rate, offensive/defensive efficiency where available, home/away splits and opponent-adjusted strength.
+- Play style: prior-game play-call rates and success by down/distance, situation, formation/personnel and opponent scheme. Use only play-by-play from games completed before kickoff.
+- Player availability and usage: only timestamped pregame roster, depth-chart, injury and workload observations. Explicitly report years where this evidence is incomplete.
+- Context: rest days, travel, venue, roof/surface and weather forecast/observation available by the cutoff.
+- Market: moneyline, spread and total only with bookmaker, market, odds, and timestamp. Keep market-aware and market-blind model tracks separate.
+
+## Required markets and metrics
+
+Evaluate these independently; do not collapse them into one headline percentage:
+
+- Moneyline / game winner: accuracy, log loss, Brier score, calibration by probability band, and comparison with home-team and market-implied baselines.
+- Spread: ATS accuracy, predicted margin error, line/price timestamp, and closing-line value only where comparable snapshots exist.
+- Total: over/under accuracy, predicted total error, line/price timestamp, and calibration.
+- Betting simulation: report vig-adjusted ROI, drawdown, stake sizing assumptions and uncertainty only after valid odds and calibrated probabilities are available. Do not treat raw accuracy as profitability.
+
+Report sample size, missing-data coverage, confidence intervals, reliability tables, performance by season and market, and results against simple baselines. A more complex model is not accepted unless it improves out-of-sample metrics without worsening calibration or concealing risk.
+
+## Leakage and integrity tests
+
+- Reject any feature timestamp later than the forecast cutoff.
+- Reject final scores, game-derived player statistics, post-game injuries/rosters, and target-derived fields from same-game predictor inputs.
+- Assert each rolling feature is computed from strictly earlier games for that team.
+- Assert train timestamps precede validation/test timestamps.
+- Assert predictions are persisted before evaluator outcome joins and are immutable.
+- Add deliberately corrupted fixtures (future timestamp, final score in features, shuffled chronology, duplicate game ID) and require the pipeline to fail closed.
+- Verify source row counts, duplicate IDs, team mapping, timezone conversion, missingness and season coverage.
+- Run deterministic repeatability tests and preserve the dataset/version hashes and model configuration with every report.
 
 ## Agent responsibilities
-- Data curator: acquire and normalize historical schedules, rosters, player stats, injuries, and odds.
-- Pre-game analyst: create only timestamp-valid features and issue a probability distribution before the event.
-- Independent leakage auditor: reject any feature whose timestamp is after the prediction cutoff or whose origin contains game outcome information.
-- Evaluator: reveal outcomes only after prediction records are frozen; score and calibrate the model.
-- Risk reviewer: translate a validated probability edge and current price into a stake range only after the model passes calibration checks.
 
-## Important limitations
-- Historical NFL play-by-play and box scores describe what happened during games. They are useful for labels and retrospective analysis, but they must never be fed into that same game's pre-game feature set.
-- NHL historical access requires a licensed provider key and plan access. Do not put provider keys in Android code or GitHub; store them as backend environment secrets.
-- Public scoreboard feeds do not provide complete historical starting lineups, injury snapshots, or timestamped sportsbook odds. Those must be sourced separately before the system can make defensible player/lineup or betting-market probability claims.
-- Watching full video is not required for the initial statistical backtest and cannot be claimed from scoreboard or play-by-play rows. Video analysis would require separately licensed recordings and a video-processing pipeline.
+- Data curator: acquire, normalize and version source data with provenance and timestamp semantics.
+- Pre-game analyst: construct cutoff-valid features and issue a probability distribution before kickoff.
+- Independent leakage auditor: inspect feature lineage and chronological boundaries; reject contaminated snapshots.
+- Evaluator: reveal outcomes only after predictions are frozen; score all eligible games.
+- AIOE: recommend feature/data-quality improvements based on out-of-sample diagnostics; never silently tune on the holdout.
+- AIDRA: report failures and repair proposals; code changes require tests and review.
+- EIB: block any pick/claim when source coverage, calibration, or leakage checks fail.
+- SHI-LANG: carry versioned, traceable messages with game ID, cutoff, source timestamps and model version.
+
+## Current implementation boundary
+
+The current BERGAN repository contains live schedule/odds adapters, descriptive football play analysis, sports-agent observation APIs and a unified orchestration skeleton. Those pieces are not, by themselves, a historical training/backtest engine. The documented 2015–2025 plan was incomplete for the requested 2010–2025 window. Do not display a “trained,” “backtested,” or “verified edge” status until the historical data loader, blind predictor, separate evaluator, leakage tests and reproducible report have actually run successfully.
 
 ## Acceptance gate
-No win percentage, recommended wager size, or “trained” status is shown in the app until the model has passed chronological holdout evaluation, calibration reporting, source-timestamp audit, and a reproducible test run. Parlays are priced from verified leg probabilities and correlation assumptions; multiplying independent probabilities without validating independence is not acceptable.
+
+No recommendation or betting stake is authorized until all eligible 2010–2025 games have been accounted for, the blind walk-forward run is reproducible, the leakage suite passes, the model beats stated baselines out of sample, and probability calibration and vig-adjusted market results are reported honestly. Missing historical injury, lineup or odds snapshots must remain explicitly missing—not invented.

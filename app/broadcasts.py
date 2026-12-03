@@ -65,21 +65,30 @@ def _access_class(broadcast: dict[str, Any]) -> str:
 
 
 def _event_record(event: dict[str, Any], league: str, sport: str) -> dict[str, Any]:
-    competitions = event.get("competitions") or []
+    # ESPN payloads vary by league and can contain malformed/null/string
+    # entries. Normalize every nested collection before dereferencing it.
+    event = _mapping(event)
+    raw_competitions = event.get("competitions")
+    competitions = [x for x in raw_competitions if isinstance(x, dict)] if isinstance(raw_competitions, list) else []
     competition = competitions[0] if competitions else {}
-    competitors = competition.get("competitors") or []
+    raw_competitors = competition.get("competitors")
+    competitors = [x for x in raw_competitors if isinstance(x, dict)] if isinstance(raw_competitors, list) else []
     teams: dict[str, str] = {}
     for item in competitors:
         side = item.get("homeAway")
         team = _mapping(item.get("team"))
         if side:
             teams[side] = team.get("displayName") or team.get("name") or "Unknown"
-    broadcasts = competition.get("broadcasts") or []
+    raw_broadcasts = competition.get("broadcasts")
+    broadcasts = [x for x in raw_broadcasts if isinstance(x, dict)] if isinstance(raw_broadcasts, list) else []
     if not broadcasts:
-        broadcasts = competition.get("geoBroadcasts") or []
+        raw_geo = competition.get("geoBroadcasts")
+        broadcasts = [x for x in raw_geo if isinstance(x, dict)] if isinstance(raw_geo, list) else []
     outlets: list[dict[str, Any]] = []
     for item in broadcasts:
         names = item.get("names") or []
+        if not isinstance(names, list):
+            names = []
         media = _mapping(item.get("media"))
         market = _mapping(item.get("market"))
         outlet_name = ", ".join(str(n) for n in names) if names else (
@@ -107,7 +116,8 @@ def _event_record(event: dict[str, Any], league: str, sport: str) -> dict[str, A
                 scores[side] = float(raw_score)
             except (TypeError, ValueError):
                 pass
-    links = event.get("links") or []
+    raw_links = event.get("links")
+    links = [x for x in raw_links if isinstance(x, dict)] if isinstance(raw_links, list) else []
     event_url = next((x.get("href") for x in links if x.get("rel") and "summary" in x["rel"]), None)
     return {
         "event_id": str(event.get("id") or ""),

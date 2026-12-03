@@ -14,8 +14,10 @@ jobs:
   android-debug-apk:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out source
+      - name: Check out latest main source
         uses: actions/checkout@v4
+        with:
+          ref: main
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:

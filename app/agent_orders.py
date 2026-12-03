@@ -37,6 +37,27 @@ STANDING_ORDERS: list[dict[str, Any]] = [
         "report_when": ["verification_pass", "verification_fail", "source_conflict", "stale_data", "identity_mismatch"],
     },
     {
+        "command_id": "RESEARCH_PLAYER_DEVELOPMENT_HISTORY",
+        "priority": "HIGH",
+        "assigned_to": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
+        "instruction": "For every supported upcoming event, build and refresh sourced player profiles across available development stages: high school, prep, junior, college/amateur and professional. Preserve level, league, season, team, role, games, starts, minutes/snaps, core and advanced statistics, awards, availability and source provenance. Keep levels distinct; never treat high-school or college production as directly equivalent to professional performance. Track transfers, trades, roster moves, role changes and replacement-player impact. Compare like-for-like competition, age, role, opportunity and era, report coverage gaps and sample sizes, and use the history as contextual features rather than a standalone prediction.",
+        "report_when": ["new_player_profile", "career_stage_change", "trade_or_roster_change", "replacement_impact_change", "missing_history", "source_conflict"]
+    },
+    {
+        "command_id": "MODEL_COACH_DECISION_TENDENCIES",
+        "priority": "HIGH",
+        "assigned_to": ["MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
+        "instruction": "Research each coach's sourced decision history and tactical tendencies, then compare opposing coaches in the specific upcoming matchup. Analyze decisions by sport, league, season, game phase, score state, clock, situation, personnel, opponent and viable alternatives. In football include play-family selection, down-and-distance, fourth-down choices, timeouts, challenges and situational adjustments; in other sports include substitutions, rotations, lineups, bullpen/pitching choices and tactical changes where reliable data exists. Measure frequency, outcomes, sample size and uncertainty; adjust for personnel and opponent context. Identify repeatable patterns and counter-patterns without claiming to know a coach's thoughts. Feed matchup-relevant features into a separately validated sport-specific model; never convert raw tendency rates directly into win probability.",
+        "report_when": ["coach_profile_updated", "opposing_coach_matchup_ready", "situational_pattern_found", "sample_too_small", "counter_pattern_found", "missing_coach_history"]
+    },
+    {
+        "command_id": "PROACTIVE_EVENT_RESEARCH_AND_SYNTHESIS",
+        "priority": "CRITICAL",
+        "assigned_to": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
+        "instruction": "Take initiative on every scheduled or active supported event: discover the event, identify teams and coaches, collect current and historical player/coach context, verify lineups and availability, retrieve timestamped scores, statistics, venue, surface and weather when relevant, and obtain current market prices when an authorized provider is connected. Analyze independently using base rates, matchup/tactical interactions, player development and replacement impact, game state, market price and counter-evidence. Re-query when material evidence changes, reconcile conflicting sources, preserve dissent and explain the strongest alternative outcome. Produce a reasoned forecast only when the sport/market model is validated and evidence thresholds pass; otherwise return NO_FORECAST or NO_BET with exact missing inputs. Never fabricate access to games, video, feeds or data.",
+        "report_when": ["event_discovered", "research_cycle_complete", "material_evidence_change", "forecast_ready_for_validation", "no_forecast", "source_failure", "no_change"]
+    },
+    {
         "command_id": "REPORT_OR_ESCALATE",
         "priority": "CRITICAL",
         "assigned_to": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
@@ -59,6 +80,10 @@ REPORT_SCHEMA: dict[str, Any] = {
         "A single provider is not independent confirmation.",
         "No pick may be labelled verified unless the verifier passes.",
         "Missing or stale data must be reported, never silently filled in.",
+        "Player development research must preserve high-school, prep, junior, college/amateur and professional levels as distinct contexts; normalize comparisons and retain provenance.",
+        "Coach tendency research must compare documented decisions in equivalent situations, account for personnel/opponent context and sample size, and retain counter-evidence.",
+        "Agents must proactively research upcoming supported events and re-evaluate when material evidence changes, but may not claim access to unconnected feeds or video.",
+        "Historical profiles and coach tendencies are model features, not direct win probabilities; only calibrated, backtested sport/market models may produce forecast probabilities.",
         "Agents may analyze and recommend; they may not place bets or move money.",
     ],
 }

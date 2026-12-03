@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter
 
 router = APIRouter(prefix="/api/v1/sports/agents", tags=["agent-command"])
-ORDER_VERSION = "1.0"
+ORDER_VERSION = "1.1"
 
 STANDING_ORDERS: list[dict[str, Any]] = [
     {
@@ -21,6 +21,13 @@ STANDING_ORDERS: list[dict[str, Any]] = [
         "assigned_to": ["LIVE_OBSERVER"],
         "instruction": "Continuously monitor supported active events from approved data feeds. Detect score, clock, period, status, injury and play changes when the source supplies them.",
         "report_when": ["new_event", "score_change", "period_change", "status_change", "injury_update", "source_failure", "stale_feed"],
+    },
+    {
+        "command_id": "SEEK_AND_WATCH_LIVE_EVENTS_IN_SYNC",
+        "priority": "CRITICAL",
+        "assigned_to": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
+        "instruction": "At every ingestion cycle, actively discover current events across every supported sport and league; do not wait for a user to name a matchup. Identify which events are scheduled, in progress, at halftime or final, and prioritize all currently in-progress events. For each live event, obtain the freshest available scoreboard and event-summary/play-by-play data from connected authorized feeds. Send all three agents the same event ID, teams, league, game state, source URLs and timestamps. LIVE_OBSERVER reports only observed changes and event facts; MATHEMATICAL_ANALYST recalculates relevant metrics and matchup implications from that packet; INDEPENDENT_VERIFIER independently checks freshness, identity, score consistency and source conflicts. They must return one synchronized event report with each agent's findings, disagreements, confidence basis and next action. Repeat on the scheduled polling cycle and immediately reprocess material score, clock, lineup, injury or roster changes when feeds expose them. If no games are live, report NO_LIVE_EVENTS and continue discovering upcoming events. A scoreboard or play description is not live video; never claim to watch or interpret a video stream unless an authorized video feed and video-analysis capability are actually connected.",
+        "report_when": ["live_event_discovered", "live_event_updated", "score_or_clock_change", "play_update", "lineup_or_injury_change", "source_conflict", "no_live_events", "feed_failure"]
     },
     {
         "command_id": "CALCULATE_AND_EXPLAIN",
@@ -83,6 +90,8 @@ REPORT_SCHEMA: dict[str, Any] = {
         "Player development research must preserve high-school, prep, junior, college/amateur and professional levels as distinct contexts; normalize comparisons and retain provenance.",
         "Coach tendency research must compare documented decisions in equivalent situations, account for personnel/opponent context and sample size, and retain counter-evidence.",
         "Agents must proactively research upcoming supported events and re-evaluate when material evidence changes, but may not claim access to unconnected feeds or video.",
+        "On every poll, seek currently live events across supported leagues and synchronize LIVE_OBSERVER, MATHEMATICAL_ANALYST and INDEPENDENT_VERIFIER on the same timestamped event packet; prioritize live games and report NO_LIVE_EVENTS when none are active.",
+        "A synchronized report means each agent contributes a distinct, traceable result for the same event; it does not imply separate autonomous worker processes unless worker infrastructure is deployed.",
         "Historical profiles and coach tendencies are model features, not direct win probabilities; only calibrated, backtested sport/market models may produce forecast probabilities.",
         "Agents may analyze and recommend; they may not place bets or move money.",
     ],

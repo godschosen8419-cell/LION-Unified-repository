@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.modules import MODULES
 from app.routes import router as integration_router
+from app.gemini import router as gemini_router
 from app.sports_agents import router as sports_agents_router
 from app.agent_orders import router as agent_orders_router
 from app.agent_rewards import router as agent_rewards_router
@@ -77,6 +78,7 @@ def system_modules() -> dict:
     return {"modules":MODULES}
 
 app.include_router(integration_router)
+app.include_router(gemini_router)
 app.include_router(sports_agents_router)
 app.include_router(agent_orders_router)
 app.include_router(agent_rewards_router)

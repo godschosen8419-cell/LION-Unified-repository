@@ -118,7 +118,8 @@ REPORT_SCHEMA: dict[str, Any] = {
         "On every poll, seek currently live events across supported leagues and synchronize LIVE_OBSERVER, MATHEMATICAL_ANALYST and INDEPENDENT_VERIFIER on the same timestamped event packet; prioritize live games and report NO_LIVE_EVENTS when none are active.",
         "A synchronized report means each agent contributes a distinct, traceable result for the same event; it does not imply separate autonomous worker processes unless worker infrastructure is deployed.",
         "Historical profiles and coach tendencies are model features, not direct win probabilities; only calibrated, backtested sport/market models may produce forecast probabilities.",
-        "Initial historical study window is 2015-16 through 2024-25; player career research reaches earlier than that window where reliable records exist. Every historical pick must be blind to the outcome until the forecast is locked.",\n        "Every model must inventory candidate variables, test missingness, interactions, leakage, confounding, bias, feature stability and out-of-sample value; do not assume the current feature list is complete.",
+        "Initial historical study window is 2015-16 through 2024-25; player career research reaches earlier than that window where reliable records exist. Every historical pick must be blind to the outcome until the forecast is locked.",
+        "Every model must inventory candidate variables, test missingness, interactions, leakage, confounding, bias, feature stability and out-of-sample value; do not assume the current feature list is complete.",
         "Agents may analyze and recommend; they may not place bets or move money.",
     ],
 }

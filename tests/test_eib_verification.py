@@ -14,7 +14,7 @@ def evidence(source_id, url, facts=None):
 def test_critical_data_requires_independent_corroboration():
     request = {"data_type": "live_score", "evidence": [
         evidence("espn", "https://site.api.espn.com/scoreboard",
-                 [{"key": "evt-1:home_score", "value": 21}])
+                 [{"key": "evt-1:home_score", "path": "home_score", "value": 21}])
     ]}
     result = verify_evidence(request, NOW)
     assert result["status"] == "REVIEW_REQUIRED"
@@ -23,9 +23,9 @@ def test_critical_data_requires_independent_corroboration():
 def test_independent_sources_can_verify_matching_fact():
     request = {"data_type": "live_score", "evidence": [
         evidence("espn", "https://site.api.espn.com/scoreboard",
-                 [{"key": "evt-1:home_score", "value": 21}]),
+                 [{"key": "evt-1:home_score", "path": "home_score", "value": 21}]),
         evidence("sportsdataio", "https://api.sportsdata.io/v3/nfl/scores/json",
-                 [{"key": "evt-1:home_score", "value": 21}]),
+                 [{"key": "evt-1:home_score", "path": "home_score", "value": 21}]),
     ]}
     result = verify_evidence(request, NOW)
     assert result["status"] == "VERIFIED"

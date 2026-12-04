@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
-from app.signal import signal_request, get_shared_client
+from app.signal import signal_request, get_shared_client, probe
 from fastapi import APIRouter, Query
 
 router = APIRouter()

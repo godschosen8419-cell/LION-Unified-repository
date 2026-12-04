@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+from app.signal import signal_request
 from fastapi import APIRouter, Query
 
 router = APIRouter(prefix="/api/v1/broadcasts", tags=["broadcast-discovery"])
@@ -130,7 +131,7 @@ async def _fetch_league(client: httpx.AsyncClient, sport: str, league: str,
     if date:
         params["dates"] = date
     try:
-        response = await client.get(url, params=params)
+        response = await signal_request(client, "GET", url, params=params)
         if response.status_code == 404:
             return {"league": league, "status": "UNSUPPORTED_BY_PROVIDER", "events": []}
         response.raise_for_status()
@@ -251,7 +252,7 @@ async def run_ingestion(
                 return {}
             url = f"{ESPN_BASE}/{event['sport']}/{event['league']}/summary"
             try:
-                response = await client.get(url, params={"event": event["event_id"]})
+                response = await signal_request(client, "GET", url, params={"event": event["event_id"]})
                 response.raise_for_status()
                 return response.json()
             except (httpx.HTTPError, ValueError):
@@ -371,7 +372,7 @@ async def fetch_thesportsdb_day(client: httpx.AsyncClient, sport_name: str | Non
     if sport_name:
         params["s"] = sport_name
     try:
-        response = await client.get(f"{THESPORTSDB_BASE}/eventsday.php", params=params)
+        response = await signal_request(client, "GET", f"{THESPORTSDB_BASE}/eventsday.php", params=params)
         response.raise_for_status()
         payload = response.json()
         events = payload.get("events") or []
@@ -446,7 +447,7 @@ async def fetch_network_schedule_sources(client: httpx.AsyncClient) -> dict[str,
             **DISCOVERY_AGGREGATORS}
     async def check(name: str, url: str) -> tuple[str, dict[str, Any]]:
         try:
-            response = await client.get(url, follow_redirects=True)
+            response = await signal_request(client, "GET", url, follow_redirects=True)
             response.raise_for_status()
             parser = _VisibleText()
             parser.feed(response.text)

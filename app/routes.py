@@ -30,6 +30,7 @@ async def providers_health() -> dict[str, Any]:
         "weather_company": os.getenv("WEATHER_API_KEY", "").strip(),
         "openai": os.getenv("OPENAI_API_KEY", "").strip(),
         "gemini": os.getenv("GEMINI_API_KEY", "").strip(),
+        "watchmode": os.getenv("WATCHMODE_API_KEY", "").strip(),
     }
     optional = []
     if credentials["the_odds_api"]:
@@ -48,9 +49,14 @@ async def providers_health() -> dict[str, Any]:
     by_name = {item["name"]:item for item in results}
     providers = [{"id":name,"credential_configured":True,**by_name[name]} for name,_,_ in checks]
     for name,key in credentials.items():
-        providers.append({"id":name,"credential_configured":bool(key),**by_name[name]} if key else
-                         {"id":name,"credential_configured":False,"status":"MISSING_CREDENTIALS",
-                          "host":None,"latency_ms":None})
+        if name == "watchmode":
+            providers.append({"id":name,"credential_configured":bool(key),
+                "status":"CONFIGURED_NOT_PROBED" if key else "MISSING_CREDENTIALS",
+                "host":"api.watchmode.com" if key else None,"latency_ms":None})
+        else:
+            providers.append({"id":name,"credential_configured":bool(key),**by_name[name]} if key else
+                             {"id":name,"credential_configured":False,"status":"MISSING_CREDENTIALS",
+                              "host":None,"latency_ms":None})
     connected = sum(1 for item in providers if item["status"] == "CONNECTED")
     return {"status":"CONNECTED" if connected else "DEGRADED","retrieved_at":_utc(),
             "connected_count":connected,"provider_count":len(providers),"providers":providers,

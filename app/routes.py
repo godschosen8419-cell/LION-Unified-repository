@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+from app.signal import get_shared_client, signal_request, probe
 from fastapi import APIRouter, Query
 
 router = APIRouter()
@@ -14,21 +15,46 @@ def _utc() -> str:
 
 @router.get("/api/v1/providers/health", tags=["providers"])
 @router.get("/v1/providers/health", tags=["providers"], include_in_schema=False)
-def providers_health() -> dict[str, Any]:
-    configured = {
-        "the_odds_api": bool(os.getenv("ODDS_API_KEY")),
-        "sportsdataio": bool(os.getenv("SPORTS_DATA_API_KEY")),
-        "weatherapi": bool(os.getenv("WEATHER_API_KEY")),
-        "openai": bool(os.getenv("OPENAI_API_KEY")),
-        "open_meteo": True,
-        "noaa_nws": True,
+async def providers_health() -> dict[str, Any]:
+    """Actively probe public and credentialed providers using the shared signal transport."""
+    client = get_shared_client()
+    checks = [
+        ("open_meteo", "https://api.open-meteo.com/v1/forecast?latitude=36.1699&longitude=-115.1398&current=temperature_2m", {}),
+        ("noaa_nws", "https://api.weather.gov/points/36.1699,-115.1398", {"headers":{"User-Agent":"LION-BERGAN/1.0"}}),
+        ("met_norway", "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=36.1699&lon=-115.1398", {"headers":{"User-Agent":"LION-BERGAN/1.0"}}),
+        ("espn_scoreboard", "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard", {}),
+    ]
+    credentials = {
+        "the_odds_api": os.getenv("ODDS_API_KEY", "").strip(),
+        "sportsdataio": os.getenv("SPORTS_DATA_API_KEY", "").strip(),
+        "weather_company": os.getenv("WEATHER_API_KEY", "").strip(),
+        "openai": os.getenv("OPENAI_API_KEY", "").strip(),
+        "gemini": os.getenv("GEMINI_API_KEY", "").strip(),
     }
-    return {"retrieved_at": _utc(), "providers": [
-        {"id": name, "status": "MISSING_CREDENTIALS" if not ready else
-         ("AVAILABLE_NO_KEY" if name in {"open_meteo", "noaa_nws"} else "CONFIGURED_NOT_PROBED"),
-         "credential_configured": ready}
-        for name, ready in configured.items()
-    ], "note": "Configured credentials are not proof of a successful provider request."}
+    optional = []
+    if credentials["the_odds_api"]:
+        optional.append(("the_odds_api","https://api.the-odds-api.com/v4/sports/?apiKey="+credentials["the_odds_api"],{}))
+    if credentials["sportsdataio"]:
+        optional.append(("sportsdataio","https://api.sportsdata.io/v3/nfl/scores/json/AreAnyGamesInProgress",
+                         {"headers":{"Ocp-Apim-Subscription-Key":credentials["sportsdataio"]}}))
+    if credentials["weather_company"]:
+        optional.append(("weather_company","https://api.weather.com/v3/wx/observations/current?geocode=36.1699%2C-115.1398&language=en-US&units=e&format=json&apiKey="+credentials["weather_company"],{}))
+    if credentials["openai"]:
+        optional.append(("openai","https://api.openai.com/v1/models",{"headers":{"Authorization":"Bearer "+credentials["openai"]}}))
+    if credentials["gemini"]:
+        optional.append(("gemini","https://generativelanguage.googleapis.com/v1beta/models",
+                         {"headers":{"x-goog-api-key":credentials["gemini"]}}))
+    results = await asyncio.gather(*(probe(client,name,url,**kwargs) for name,url,kwargs in checks+optional))
+    by_name = {item["name"]:item for item in results}
+    providers = [{"id":name,"credential_configured":True,**by_name[name]} for name,_,_ in checks]
+    for name,key in credentials.items():
+        providers.append({"id":name,"credential_configured":bool(key),**by_name[name]} if key else
+                         {"id":name,"credential_configured":False,"status":"MISSING_CREDENTIALS",
+                          "host":None,"latency_ms":None})
+    connected = sum(1 for item in providers if item["status"] == "CONNECTED")
+    return {"status":"CONNECTED" if connected else "DEGRADED","retrieved_at":_utc(),
+            "connected_count":connected,"provider_count":len(providers),"providers":providers,
+            "note":"CONNECTED means the provider endpoint answered this probe; it does not guarantee full product entitlement or data coverage."}
 
 @router.get("/api/v1/market/events", tags=["markets"])
 @router.get("/v1/market/events", tags=["markets"], include_in_schema=False)
@@ -56,7 +82,7 @@ async def market_events(
     async def fetch_one(client: httpx.AsyncClient, sport_key: str) -> dict[str, Any]:
         url = f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds/"
         try:
-            response = await client.get(url, params={
+            response = await signal_request(client, "GET", url, params={
                 "apiKey": key, "regions": regions, "markets": markets, "oddsFormat": "american"
             })
             if response.status_code == 401:
@@ -77,8 +103,8 @@ async def market_events(
             return {"sport": sport_key, "status": "FAILED", "events": []}
 
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=4.0)) as client:
-            results = await asyncio.gather(*(fetch_one(client, item) for item in sport_keys))
+        client = get_shared_client()
+        results = await asyncio.gather(*(fetch_one(client, item) for item in sport_keys))
         events = []
         for result in results:
             for event in result["events"]:
@@ -110,12 +136,12 @@ async def current_weather(
 ) -> dict[str, Any]:
     now = _utc()
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=4.0)) as client:
-            response = await client.get("https://api.open-meteo.com/v1/forecast", params={
-                "latitude": latitude, "longitude": longitude,
-                "current": "temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,weather_code",
-                "timezone": "UTC"
-            })
+        client = get_shared_client()
+        response = await signal_request(client, "GET", "https://api.open-meteo.com/v1/forecast", params={
+            "latitude": latitude, "longitude": longitude,
+            "current": "temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,weather_code",
+            "timezone": "UTC"
+        })
         response.raise_for_status()
         return {"status": "CONNECTED", "provider": "open_meteo", "data": response.json(),
                 "retrieved_at": _utc(), "is_live": True}
@@ -140,8 +166,8 @@ async def verify_providers() -> dict[str, Any]:
         checks.append({"id": "the_odds_api", "status": "MISSING_CREDENTIALS", "authenticated": False})
     else:
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
-                response = await client.get("https://api.the-odds-api.com/v4/sports/", params={"apiKey": odds_key})
+            client = get_shared_client()
+            response = await signal_request(client, "GET", "https://api.the-odds-api.com/v4/sports/", params={"apiKey": odds_key})
             if response.status_code == 200:
                 checks.append({"id": "the_odds_api", "status": "CONNECTED", "authenticated": True,
                                "http_status": 200, "requests_remaining": response.headers.get("x-requests-remaining")})
@@ -161,10 +187,10 @@ async def verify_providers() -> dict[str, Any]:
         checks.append({"id": "sportsdataio", "status": "MISSING_CREDENTIALS", "authenticated": False})
     else:
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
-                response = await client.get(
-                    "https://api.sportsdata.io/v3/nfl/scores/json/AreAnyGamesInProgress",
-                    headers={"Ocp-Apim-Subscription-Key": sports_key})
+            client = get_shared_client()
+            response = await signal_request(client, "GET", 
+                "https://api.sportsdata.io/v3/nfl/scores/json/AreAnyGamesInProgress",
+                headers={"Ocp-Apim-Subscription-Key": sports_key})
             if response.status_code == 200:
                 checks.append({"id": "sportsdataio", "status": "CONNECTED", "authenticated": True,
                                "http_status": 200, "response_type": "boolean"})
@@ -184,10 +210,10 @@ async def verify_providers() -> dict[str, Any]:
         checks.append({"id": "google_gemini", "status": "MISSING_CREDENTIALS", "authenticated": False})
     else:
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
-                response = await client.get(
-                    "https://generativelanguage.googleapis.com/v1beta/models",
-                    headers={"X-goog-api-key": gemini_key})
+            client = get_shared_client()
+            response = await signal_request(client, "GET", 
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                headers={"X-goog-api-key": gemini_key})
             if response.status_code == 200:
                 checks.append({"id": "google_gemini", "status": "CONNECTED",
                                "authenticated": True, "http_status": 200,

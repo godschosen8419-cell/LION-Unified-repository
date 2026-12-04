@@ -50,7 +50,7 @@ def _payload_hash(payload: Any) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _verify_one(item: dict[str, Any], now: datetime, max_age: int) -> dict[str, Any]:
+def _read_payload_path(payload: Any, path: str) -> Any:\n    value = payload\n    for part in path.split("."):\n        if isinstance(value, dict) and part in value:\n            value = value[part]\n        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):\n            value = value[int(part)]\n        else:\n            raise KeyError(path)\n    return value\n\ndef _verify_one(item: dict[str, Any], now: datetime, max_age: int) -> dict[str, Any]:
     source_id = str(item.get("source_id", "")).strip().lower()
     source = TRUSTED_SOURCES.get(source_id)
     if not source:

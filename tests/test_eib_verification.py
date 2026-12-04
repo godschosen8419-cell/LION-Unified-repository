@@ -1,0 +1,82 @@
+from datetime import datetime, timedelta, timezone
+
+from fastapi.testclient import TestClient
+
+from app.eib_verification import EvidenceAssessmentRequest, SourceObservation, assess_evidence
+from app.main import app
+
+client = TestClient(app)
+
+
+def observation(provider: str, *, identity: bool = True, host: str | None = None):
+    return SourceObservation(
+        provider_id=provider,
+        source_url=f"https://{host or provider + '.example'}/feed",
+        observed_at=datetime.now(timezone.utc).isoformat(),
+        http_status=200,
+        authenticated=identity,
+        provider_identity_confirmed=identity,
+        payload_hash="sha256:fixture",
+    )
+
+
+def test_connected_single_provider_is_provisional_not_verified():
+    result = assess_evidence(EvidenceAssessmentRequest(
+        subject="test score",
+        observations=[observation("provider-a")],
+    ))
+    assert result["status"] == "PROVISIONAL"
+    assert result["data_use"] == "RESTRICTED_ANALYSIS_ONLY"
+    assert result["recommendation_authorized"] is False
+
+
+def test_two_independent_identified_providers_can_reach_verified_tier():
+    result = assess_evidence(EvidenceAssessmentRequest(
+        subject="test score",
+        observations=[observation("provider-a"), observation("provider-b")],
+    ))
+    assert result["status"] == "VERIFIED"
+    assert result["data_use"] == "TRUSTED_DATA_PIPELINE"
+
+
+def test_shared_upstream_does_not_count_as_independent():
+    a = observation("mirror-a")
+    b = observation("mirror-b")
+    a.independence_group = "same-upstream"
+    b.independence_group = "same-upstream"
+    result = assess_evidence(EvidenceAssessmentRequest(subject="test", observations=[a, b]))
+    assert result["status"] == "PROVISIONAL"
+
+
+def test_stale_observations_remain_investigable_but_not_trusted():
+    old = observation("provider-a")
+    old.observed_at = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    result = assess_evidence(EvidenceAssessmentRequest(subject="test", observations=[old]))
+    assert result["status"] == "UNVERIFIED"
+    assert "Refresh stale or invalidly timestamped observations." in result["verification_gaps"]
+
+
+def test_conflicts_are_quarantined_not_silently_resolved():
+    result = assess_evidence(EvidenceAssessmentRequest(
+        subject="conflicting score",
+        observations=[observation("provider-a"), observation("provider-b")],
+        known_conflict=True,
+    ))
+    assert result["status"] == "CONFLICTING"
+    assert result["data_use"] == "QUARANTINE_CONFLICT_REVIEW"
+
+
+def test_eib_routes_expose_policy_and_assessment():
+    assert client.get("/api/v1/eib/status").status_code == 200
+    response = client.post("/api/v1/eib/assess", json={
+        "subject": "fixture",
+        "observations": [{
+            "provider_id": "a",
+            "source_url": "https://a.example/feed",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+            "http_status": 200,
+            "authenticated": True
+        }]
+    })
+    assert response.status_code == 200
+    assert response.json()["status"] == "PROVISIONAL"

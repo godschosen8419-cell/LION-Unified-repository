@@ -104,7 +104,7 @@ def verify_evidence(request: dict[str, Any], now: datetime | None = None) -> dic
         return {"status": "REJECTED", "verified": False, "reason": "NO_SOURCE_EVIDENCE",
                 "evidence": [], "retrieved_at": now.isoformat()}
 
-    checks = [_verify_one(item, now, max_age) for item in evidence if isinstance(item, dict)]
+    checks = [\n        _verify_one(item, now, max_age) if isinstance(item, dict)\n        else {"source_id": None, "status": "INVALID_EVIDENCE_RECORD", "accepted": False}\n        for item in evidence\n    ]
     accepted = [item for item in checks if item.get("accepted")]
     distinct_sources = {item["source_id"] for item in accepted}
 

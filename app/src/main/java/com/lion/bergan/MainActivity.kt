@@ -25,7 +25,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private const val BASE = "https://lion-bergan-backend.onrender.com"
 private val Ink = Color(0xFF101827)
 private val Panel = Color(0xFF1B2638)
 private val Accent = Color(0xFF53D6B3)
@@ -58,9 +57,45 @@ private fun LionSportsScreen(speak:(String)->Unit) {
     var market by remember { mutableStateOf("Moneyline") }
     var sportFilter by remember { mutableStateOf("All") }
     var busy by remember { mutableStateOf(false) }
+    var signalBusy by remember { mutableStateOf(false) }
+    var signalLabel by remember { mutableStateOf("CHECKING") }
+    var signalDetail by remember { mutableStateOf("Checking backend and provider routes…") }
     var page by remember { mutableStateOf("BOARD") }
     val today = LocalDate.now(ZoneId.systemDefault()).format(DateTimeFormatter.BASIC_ISO_DATE)
     val visibleGames = games.filter { sportFilter == "All" || it.sport.equals(sportFilter, true) }
+
+    fun refreshSignal() {
+        if (signalBusy) return
+        signalBusy = true
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val signal = LionSignalEngine.readConnectionSignal()
+                    val providers = LionSignalEngine.readProviderHealth()
+                    signal to providers
+                }
+                val signal = result.first
+                val providers = result.second
+                val connectedRoutes = signal.optInt("connected_count", 0)
+                val totalRoutes = signal.optInt("probe_count", 0)
+                val connectedProviders = providers.optInt("connected_count", 0)
+                val totalProviders = providers.optInt("provider_count", 0)
+                val missingKeys = providers.optJSONArray("providers")?.let { list ->
+                    (0 until list.length()).count { i ->
+                        list.optJSONObject(i)?.optString("status") == "MISSING_CREDENTIALS"
+                    }
+                } ?: 0
+                signalLabel = signal.optString("signal", "UNKNOWN")
+                signalDetail = "$connectedRoutes/$totalRoutes network paths • $connectedProviders/$totalProviders providers responding" +
+                    if (missingKeys > 0) " • $missingKeys need API credentials" else ""
+            } catch (ex: Exception) {
+                signalLabel = "DEGRADED"
+                signalDetail = "Connection check failed: " + (ex.message ?: "network error")
+            } finally {
+                signalBusy = false
+            }
+        }
+    }
 
     fun loadGames() {
         busy = true
@@ -84,7 +119,10 @@ private fun LionSportsScreen(speak:(String)->Unit) {
             } finally { busy = false }
         }
     }
-    LaunchedEffect(Unit) { loadGames() }
+    LaunchedEffect(Unit) {
+        loadGames()
+        refreshSignal()
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Accent, secondary = Accent, background = Ink, surface = Panel,
@@ -111,6 +149,18 @@ private fun LionSportsScreen(speak:(String)->Unit) {
                             Text("SPORTS INTELLIGENCE", style = MaterialTheme.typography.labelMedium, color = Muted)
                         }
                         Text(today, color = Muted, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("LION CONNECTION SIGNAL • $signalLabel", color = if (signalLabel == "STRONG") Accent else Muted,
+                                style = MaterialTheme.typography.labelLarge)
+                            Text(signalDetail, style = MaterialTheme.typography.bodySmall, color = Muted)
+                            OutlinedButton(onClick = { refreshSignal() }, enabled = !signalBusy) {
+                                Text(if (signalBusy) "Testing connections…" else "Test all connections")
+                            }
+                        }
                     }
                 }
                 item {
@@ -229,16 +279,4 @@ private fun LionSportsScreen(speak:(String)->Unit) {
     }
 }
 
-private fun getJson(path:String):JSONObject {
-    val c = (URL(BASE + path).openConnection() as HttpURLConnection).apply {
-        requestMethod = "GET"; connectTimeout = 15000; readTimeout = 30000
-        setRequestProperty("Accept", "application/json")
-    }
-    try {
-        val code = c.responseCode
-        val stream = if (code in 200..299) c.inputStream else c.errorStream
-        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (code !in 200..299) error("HTTP $code")
-        return JSONObject(body)
-    } finally { c.disconnect() }
-}
+private fun getJson(path:String): JSONObject = LionSignalEngine.getJson(path)

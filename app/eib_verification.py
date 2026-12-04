@@ -50,7 +50,18 @@ def _payload_hash(payload: Any) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _read_payload_path(payload: Any, path: str) -> Any:\n    value = payload\n    for part in path.split("."):\n        if isinstance(value, dict) and part in value:\n            value = value[part]\n        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):\n            value = value[int(part)]\n        else:\n            raise KeyError(path)\n    return value\n\ndef _verify_one(item: dict[str, Any], now: datetime, max_age: int) -> dict[str, Any]:
+def _read_payload_path(payload: Any, path: str) -> Any:
+    value = payload
+    for part in path.split("."):
+        if isinstance(value, dict) and part in value:
+            value = value[part]
+        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        else:
+            raise KeyError(path)
+    return value
+
+def _verify_one(item: dict[str, Any], now: datetime, max_age: int) -> dict[str, Any]:
     source_id = str(item.get("source_id", "")).strip().lower()
     source = TRUSTED_SOURCES.get(source_id)
     if not source:
@@ -104,7 +115,11 @@ def verify_evidence(request: dict[str, Any], now: datetime | None = None) -> dic
         return {"status": "REJECTED", "verified": False, "reason": "NO_SOURCE_EVIDENCE",
                 "evidence": [], "retrieved_at": now.isoformat()}
 
-    checks = [\n        _verify_one(item, now, max_age) if isinstance(item, dict)\n        else {"source_id": None, "status": "INVALID_EVIDENCE_RECORD", "accepted": False}\n        for item in evidence\n    ]
+    checks = [
+        _verify_one(item, now, max_age) if isinstance(item, dict)
+        else {"source_id": None, "status": "INVALID_EVIDENCE_RECORD", "accepted": False}
+        for item in evidence
+    ]
     accepted = [item for item in checks if item.get("accepted")]
     distinct_sources = {item["source_id"] for item in accepted}
 

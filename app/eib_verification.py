@@ -7,6 +7,10 @@ authenticates a provider by assertion, or self-approves consequential output.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import hmac
+import json
+import os
 from typing import Any
 from urllib.parse import urlparse
 
@@ -26,8 +30,9 @@ class SourceObservation(BaseModel):
     observed_at: str
     http_status: int | None = Field(default=None, ge=100, le=599)
     authenticated: bool | None = None
-    provider_identity_confirmed: bool = False
+    provider_identity_confirmed: bool = False  # diagnostic hint only; never trusted directly
     payload_hash: str | None = None
+    attestation_signature: str | None = None
     independence_group: str | None = None
     claims: dict[str, Any] = Field(default_factory=dict)
 
@@ -50,6 +55,36 @@ def _parse_time(value: str) -> datetime | None:
         return None
 
 
+def _attestation_message(source: SourceObservation) -> bytes:
+    body = {
+        "provider_id": source.provider_id,
+        "source_url": source.source_url,
+        "observed_at": source.observed_at,
+        "http_status": source.http_status,
+        "payload_hash": source.payload_hash,
+        "independence_group": source.independence_group or source.provider_id,
+    }
+    return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def sign_source_observation(source: SourceObservation) -> str:
+    """Internal adapter helper; never expose this operation as a public route."""
+    secret = os.getenv("EIB_ATTESTATION_SECRET", "").encode("utf-8")
+    if len(secret) < 32:
+        raise RuntimeError("EIB_ATTESTATION_SECRET must contain at least 32 characters.")
+    if not source.payload_hash:
+        raise ValueError("A payload hash is required before an observation can be attested.")
+    return hmac.new(secret, _attestation_message(source), hashlib.sha256).hexdigest()
+
+
+def _attestation_valid(source: SourceObservation) -> bool:
+    secret = os.getenv("EIB_ATTESTATION_SECRET", "").encode("utf-8")
+    if len(secret) < 32 or not source.attestation_signature or not source.payload_hash:
+        return False
+    expected = hmac.new(secret, _attestation_message(source), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, source.attestation_signature)
+
+
 def _source_check(source: SourceObservation, now: datetime, freshness: int) -> dict[str, Any]:
     parsed = urlparse(source.source_url)
     https = parsed.scheme == "https" and bool(parsed.hostname)
@@ -57,7 +92,7 @@ def _source_check(source: SourceObservation, now: datetime, freshness: int) -> d
     age = (now - stamp).total_seconds() if stamp else None
     fresh = age is not None and 0 <= age <= freshness
     endpoint_responded = source.http_status is not None and 200 <= source.http_status < 300
-    identity = source.authenticated is True or source.provider_identity_confirmed is True
+    identity = _attestation_valid(source)
     return {
         "provider_id": source.provider_id,
         "provider_name": source.provider_name,
@@ -68,6 +103,7 @@ def _source_check(source: SourceObservation, now: datetime, freshness: int) -> d
         "fresh": fresh,
         "endpoint_responded": endpoint_responded,
         "provider_identity_confirmed": identity,
+        "attestation_valid": identity,
         "payload_hash_present": bool(source.payload_hash),
         "independence_group": source.independence_group or source.provider_id,
         "eligible_as_supporting_observation": https and fresh and endpoint_responded,

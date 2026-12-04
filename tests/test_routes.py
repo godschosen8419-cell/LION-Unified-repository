@@ -3,12 +3,19 @@ from app.main import app
 
 client = TestClient(app)
 
-def test_provider_health_reports_unprobed_credentials_honestly():
+def test_provider_health_reports_active_provider_signals(monkeypatch):
+    import app.routes as routes
+    async def good(client, name, url, **kwargs):
+        return {"name":name,"host":"provider.test","status":"CONNECTED",
+                "http_status":200,"latency_ms":15.0}
+    monkeypatch.setattr(routes, "probe", good)
     response = client.get("/api/v1/providers/health")
     assert response.status_code == 200
     body = response.json()
     assert "providers" in body
     assert all("status" in item for item in body["providers"])
+    assert body["connected_count"] >= 4
+    assert body["provider_count"] == len(body["providers"])
 
 def test_market_events_without_key_never_claim_live(monkeypatch):
     monkeypatch.delenv("ODDS_API_KEY", raising=False)

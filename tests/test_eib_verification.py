@@ -17,6 +17,7 @@ def observation(provider: str, *, identity: bool = True, host: str | None = None
         authenticated=identity,
         provider_identity_confirmed=identity,
         payload_hash="sha256:fixture",
+        claims={"score": "3-2", "event_id": "fixture-1"},
     )
 
 
@@ -88,8 +89,17 @@ def test_eib_routes_expose_policy_and_assessment():
             "source_url": "https://a.example/feed",
             "observed_at": datetime.now(timezone.utc).isoformat(),
             "http_status": 200,
-            "authenticated": True
+            "authenticated": True,
+            "claims": {"score": "3-2"}
         }]
     })
     assert response.status_code == 200
     assert response.json()["status"] == "PROVISIONAL"
+
+def test_disagreeing_claims_are_automatically_conflicting():
+    a = observation("provider-a")
+    b = observation("provider-b")
+    b.claims = {"score": "4-2", "event_id": "fixture-1"}
+    result = assess_evidence(EvidenceAssessmentRequest(subject="test", observations=[a, b]))
+    assert result["status"] == "CONFLICTING"
+    assert result["distinct_claim_fingerprints"] == 2

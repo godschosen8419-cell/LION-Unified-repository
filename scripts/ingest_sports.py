@@ -2,7 +2,9 @@
 import json
 import os
 import sys
+from pathlib import Path
 import httpx
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.signal import signal_request_sync
 
 BASE_URL = os.getenv("BERGAN_BASE_URL", "https://lion-bergan-integration.onrender.com").rstrip("/")

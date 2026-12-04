@@ -242,25 +242,25 @@ async def run_ingestion(
     timeout = httpx.Timeout(12.0, connect=5.0)
     client = get_shared_client()
     league_results = await asyncio.gather(*[
-            _fetch_league(client, s, l, None, 100) for s, l in targets
-        ])
-        normalized = [e for result in league_results for e in result["events"]]
-        normalized = normalized[:max_events]
+        _fetch_league(client, s, l, None, 100) for s, l in targets
+    ])
+    normalized = [e for result in league_results for e in result["events"]]
+    normalized = normalized[:max_events]
 
-        async def fetch_summary(event: dict[str, Any]) -> dict[str, Any]:
-            if event.get("status_state") != "in":
-                return {}
-            url = f"{ESPN_BASE}/{event['sport']}/{event['league']}/summary"
-            try:
-                response = await signal_request(client, "GET", url, params={"event": event["event_id"]})
-                response.raise_for_status()
-                return response.json()
-            except (httpx.HTTPError, ValueError):
-                return {}
+    async def fetch_summary(event: dict[str, Any]) -> dict[str, Any]:
+        if event.get("status_state") != "in":
+            return {}
+        url = f"{ESPN_BASE}/{event['sport']}/{event['league']}/summary"
+        try:
+            response = await signal_request(client, "GET", url, params={"event": event["event_id"]})
+            response.raise_for_status()
+            return response.json()
+        except (httpx.HTTPError, ValueError):
+            return {}
 
-        active = [e for e in normalized if e.get("status_state") == "in"][:30]
-        summaries = await asyncio.gather(*[fetch_summary(e) for e in active])
-        summary_by_id = {e["event_id"]: data for e, data in zip(active, summaries)}
+    active = [e for e in normalized if e.get("status_state") == "in"][:30]
+    summaries = await asyncio.gather(*[fetch_summary(e) for e in active])
+    summary_by_id = {e["event_id"]: data for e, data in zip(active, summaries)}
 
     client = get_shared_client()
     checks = await fetch_network_schedule_sources(client)

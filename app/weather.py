@@ -4,7 +4,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any
 import httpx
-from app.signal import signal_request
+from app.signal import signal_request, get_shared_client
 from fastapi import APIRouter, Query
 
 router = APIRouter(prefix="/api/v1/weather", tags=["weather"])
@@ -131,7 +131,7 @@ async def weather_company(client: httpx.AsyncClient, lat: float, lon: float):
 @router.get("/ensemble")
 async def ensemble(latitude: float=Query(...,ge=-90,le=90),
                    longitude: float=Query(...,ge=-180,le=180)):
-    async with httpx.AsyncClient(timeout=TIMEOUT,follow_redirects=True) as client:
+    client = get_shared_client()
         results = await asyncio.gather(weather_company(client,latitude,longitude),
             noaa(client,latitude,longitude),open_meteo(client,latitude,longitude),
             met_norway(client,latitude,longitude))

@@ -18,6 +18,7 @@ from app.player_intelligence import router as player_intelligence_router
 from app.broadcasts import router as broadcasts_router, periodic_ingestion_loop
 from app.intelligence_pipeline import router as intelligence_pipeline_router
 from app.trade_monitor import router as trade_monitor_router, periodic_trade_monitor_loop
+from app.eib_verification import router as eib_verification_router
 from contextlib import asynccontextmanager
 import asyncio
 from datetime import datetime, timezone
@@ -122,3 +123,4 @@ app.include_router(player_intelligence_router)
 app.include_router(broadcasts_router)
 app.include_router(intelligence_pipeline_router)
 app.include_router(trade_monitor_router)
+app.include_router(eib_verification_router)

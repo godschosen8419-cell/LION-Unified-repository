@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from app.modules import MODULES
 from app.sports_engines import ComparativeAnalysisInput, analyze_engines
+from app.eib_verification import verify_evidence
 
 router = APIRouter(prefix="/api/v1/intelligence/pipeline", tags=["lion-unified-pipeline"])
 
@@ -65,38 +66,36 @@ def _provider_readiness() -> dict[str, Any]:
 
 def _source_evidence(payload: ComparativeAnalysisInput) -> dict[str, Any]:
     context = payload.context or {}
-    required = ["source_name", "source_url", "source_observed_at"]
+    required = ["source_name", "source_url"]
     supplied = {key: context.get(key) for key in required}
     missing = [key for key, value in supplied.items() if not value]
+    source_packet = context.get("source_evidence", [])
+    verification = verify_evidence({
+        "data_type": context.get("data_type", "general"),
+        "evidence": source_packet,
+        "require_independent_corroboration": context.get("require_independent_corroboration"),
+    })
+    checks = verification.get("checks", [])
+    fresh = bool(checks) and all(item.get("accepted") is True for item in checks)
     observed_at = context.get("source_observed_at")
-    fresh = False
-    if observed_at:
-        try:
-            stamp = datetime.fromisoformat(str(observed_at).replace("Z", "+00:00"))
-            if stamp.tzinfo is not None:
-                age = (datetime.now(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds()
-                fresh = 0 <= age <= 180
-            else:
-                age = None
-        except (TypeError, ValueError):
-            age = None
-    else:
-        age = None
     return {
         "provided": supplied,
         "missing_fields": missing,
-        "age_seconds": round(age, 2) if age is not None else None,
-        "fresh_within_180_seconds": fresh,
+        "source_observed_at": observed_at,
+        "fresh_within_policy": fresh,
         "source_url_https": str(context.get("source_url", "")).startswith("https://"),
-        "source_verified": context.get("source_verified") is True,
-        "complete": not missing,
+        "source_verified": verification.get("verified") is True,
+        "eib_status": verification.get("status", "REJECTED"),
+        "eib_reason": verification.get("reason", "NO_SOURCE_EVIDENCE"),
+        "eib_verification": verification,
+        "complete": not missing and verification.get("verified") is True,
     }
 
 def _optimization_findings(payload: ComparativeAnalysisInput, analysis: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
     actions: list[str] = []
     if not evidence["complete"]:
         actions.append("Attach source_name, source_url and timezone-aware source_observed_at to every observation.")
-    if not evidence["fresh_within_180_seconds"]:
+    if not evidence["fresh_within_policy"]:
         actions.append("Refresh live score, clock, lineup and odds observations before analysis.")
     if not payload.team_stats or not payload.opponent_stats:
         actions.append("Supply opponent-comparable team statistics with sport-appropriate denominators.")
@@ -122,7 +121,7 @@ def _diagnostics(analysis: dict[str, Any], evidence: dict[str, Any], providers: 
     issues = []
     if not evidence["source_verified"]:
         issues.append("Input source has not been independently marked verified.")
-    if not evidence["fresh_within_180_seconds"]:
+    if not evidence["fresh_within_policy"]:
         issues.append("Input evidence is missing, stale or has an invalid timestamp.")
     if blocked:
         issues.append("Some analytical engines lack required inputs: " + ", ".join(blocked))
@@ -144,7 +143,8 @@ def _governance(payload: ComparativeAnalysisInput, evidence: dict[str, Any]) -> 
     checks = {
         "source_provenance_complete": evidence["complete"] and evidence["source_url_https"],
         "source_independently_verified": evidence["source_verified"],
-        "source_fresh": evidence["fresh_within_180_seconds"],
+        "eib_verification_status": evidence["eib_status"],
+        "source_fresh": evidence["fresh_within_policy"],
         "probability_present": payload.model_probability is not None,
         "probability_source_present": bool(context.get("model_probability_source")),
         "model_calibration_attested": context.get("model_calibration_status") == "CALIBRATED",

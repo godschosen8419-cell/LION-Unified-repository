@@ -18,6 +18,8 @@ The registry documents responsibilities and current integration status. It does 
 - `GET /api/v1/system/status` — safe readiness flags.
 - `GET /api/v1/system/modules` — architecture registry.
 - `GET /api/v1/providers/health` — provider credential readiness.
+- `GET /api/v1/eib/sources` — EIB's explicit source/host registry.
+- `POST /api/v1/eib/verify-data` — internal evidence verification; requires `EIB_INTERNAL_TOKEN` in backend secrets and the `X-LION-EIB-TOKEN` header.
 - `GET /api/v1/broadcasts/events` — sports schedules and event metadata.
 - `GET /api/v1/broadcasts/network-sources` — public broadcaster listing discovery.
 - `GET /api/v1/broadcasts/ingest/status` — sports-feed ingestion status.
@@ -41,7 +43,7 @@ Interactive API docs: `/docs`.
 - Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 - Health check: `/health`
 
-Set provider credentials only in Render environment secrets when integrations are ready: `ODDS_API_KEY`, `SPORTS_DATA_API_KEY`, `WEATHER_API_KEY`. Never commit secrets or place them in the Android app.
+Set `EIB_INTERNAL_TOKEN` and provider credentials only in Render environment secrets when integrations are ready: `ODDS_API_KEY`, `SPORTS_DATA_API_KEY`, `WEATHER_API_KEY`. Never commit secrets or place them in the Android app.
 
 ## Status
 This is an initial backend foundation, not a completed production integration. Provider adapters, authentication, persistence, and the internal engine implementations remain integration work.

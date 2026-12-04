@@ -15,11 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -70,9 +70,11 @@ private fun LionSportsScreen(speak:(String)->Unit) {
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val signal = LionSignalEngine.readConnectionSignal()
-                    val providers = LionSignalEngine.readProviderHealth()
-                    signal to providers
+                    coroutineScope {
+                        val signalJob = async { LionSignalEngine.readConnectionSignal() }
+                        val providersJob = async { LionSignalEngine.readProviderHealth() }
+                        signalJob.await() to providersJob.await()
+                    }
                 }
                 val signal = result.first
                 val providers = result.second

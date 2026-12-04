@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.modules import MODULES
 from app.routes import router as integration_router
-from app.signal import probe, host_metrics
+from app.signal import probe, host_metrics, open_shared_client, close_shared_client, get_shared_client
 import httpx
 from datetime import datetime, timezone
 from app.weather import router as weather_router
@@ -17,6 +17,7 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await open_shared_client()
     ingestion_task = asyncio.create_task(periodic_ingestion_loop())
     try:
         yield
@@ -26,6 +27,7 @@ async def lifespan(app: FastAPI):
             await ingestion_task
         except asyncio.CancelledError:
             pass
+        await close_shared_client()
 
 app = FastAPI(title=settings.app_name, version="0.2.0", description="BERGAN gateway and multi-sport feed discovery for LION Unified Chat.", lifespan=lifespan)
 if settings.allowed_origins:
@@ -57,8 +59,8 @@ async def connection_signal() -> dict:
         ("open_meteo", "https://api.open-meteo.com/v1/forecast?latitude=36.1699&longitude=-115.1398&current=temperature_2m"),
         ("espn", "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"),
     ]
-    async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0), follow_redirects=True) as client:
-        checks = await asyncio.gather(*(probe(client, name, url) for name, url in targets))
+    client = get_shared_client()
+    checks = await asyncio.gather(*(probe(client, name, url) for name, url in targets))
     connected = sum(1 for item in checks if item["status"] == "CONNECTED")
     ratio = connected / len(checks)
     signal = "STRONG" if ratio >= 0.8 else ("DEGRADED" if ratio >= 0.4 else "WEAK")

@@ -14,21 +14,52 @@ def _utc() -> str:
 
 @router.get("/api/v1/providers/health", tags=["providers"])
 @router.get("/v1/providers/health", tags=["providers"], include_in_schema=False)
-def providers_health() -> dict[str, Any]:
-    configured = {
-        "the_odds_api": bool(os.getenv("ODDS_API_KEY")),
-        "sportsdataio": bool(os.getenv("SPORTS_DATA_API_KEY")),
-        "weatherapi": bool(os.getenv("WEATHER_API_KEY")),
-        "openai": bool(os.getenv("OPENAI_API_KEY")),
-        "open_meteo": True,
-        "noaa_nws": True,
+async def providers_health() -> dict[str, Any]:
+    """Actively probe public and credentialed providers; config alone is not connectivity."""
+    client = get_shared_client()
+    checks = [
+        ("open_meteo", "https://api.open-meteo.com/v1/forecast?latitude=36.1699&longitude=-115.1398&current=temperature_2m", {}),
+        ("noaa_nws", "https://api.weather.gov/points/36.1699,-115.1398", {"headers":{"User-Agent":"LION-BERGAN/1.0"}}),
+        ("met_norway", "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=36.1699&lon=-115.1398", {"headers":{"User-Agent":"LION-BERGAN/1.0"}}),
+        ("espn_scoreboard", "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard", {}),
+    ]
+    optional = []
+    odds = os.getenv("ODDS_API_KEY", "").strip()
+    sportsdata = os.getenv("SPORTS_DATA_API_KEY", "").strip()
+    weather = os.getenv("WEATHER_API_KEY", "").strip()
+    openai = os.getenv("OPENAI_API_KEY", "").strip()
+    gemini = os.getenv("GEMINI_API_KEY", "").strip()
+    if odds:
+        optional.append(("the_odds_api","https://api.the-odds-api.com/v4/sports/?apiKey="+odds,{}))
+    if sportsdata:
+        optional.append(("sportsdataio","https://api.sportsdata.io/v3/nfl/scores/json/AreAnyGamesInProgress",{"headers":{"Ocp-Apim-Subscription-Key":sportsdata}}))
+    if weather:
+        optional.append(("weather_company","https://api.weather.com/v3/wx/observations/current?geocode=36.1699%2C-115.1398&language=en-US&units=e&format=json&apiKey="+weather,{}))
+    if openai:
+        optional.append(("openai","https://api.openai.com/v1/models",{"headers":{"Authorization":"Bearer "+openai}}))
+    if gemini:
+        optional.append(("gemini","https://generativelanguage.googleapis.com/v1beta/models",{"headers":{"x-goog-api-key":gemini}}))
+    all_checks = checks + optional
+    results = await asyncio.gather(*(probe(client,name,url,**kwargs) for name,url,kwargs in all_checks))
+    by_name = {item["name"]:item for item in results}
+    credential_flags = {
+        "the_odds_api":bool(odds),"sportsdataio":bool(sportsdata),"weather_company":bool(weather),
+        "openai":bool(openai),"gemini":bool(gemini),
     }
-    return {"retrieved_at": _utc(), "providers": [
-        {"id": name, "status": "MISSING_CREDENTIALS" if not ready else
-         ("AVAILABLE_NO_KEY" if name in {"open_meteo", "noaa_nws"} else "CONFIGURED_NOT_PROBED"),
-         "credential_configured": ready}
-        for name, ready in configured.items()
-    ], "note": "Configured credentials are not proof of a successful provider request."}
+    providers = []
+    for name,_,_ in checks:
+        result=by_name[name]
+        providers.append({"id":name,"credential_configured":True,**result})
+    for name in ("the_odds_api","sportsdataio","weather_company","openai","gemini"):
+        if credential_flags[name]:
+            providers.append({"id":name,"credential_configured":True,**by_name[name]})
+        else:
+            providers.append({"id":name,"credential_configured":False,"status":"MISSING_CREDENTIALS",
+                              "host":None,"latency_ms":None})
+    connected=sum(1 for item in providers if item["status"]=="CONNECTED")
+    return {"status":"CONNECTED" if connected else "DEGRADED","retrieved_at":_utc(),
+            "connected_count":connected,"provider_count":len(providers),"providers":providers,
+            "note":"CONNECTED means the provider endpoint answered this probe; credentials and a successful probe do not guarantee full product entitlement or feed coverage."}
 
 @router.get("/api/v1/market/events", tags=["markets"])
 @router.get("/v1/market/events", tags=["markets"], include_in_schema=False)

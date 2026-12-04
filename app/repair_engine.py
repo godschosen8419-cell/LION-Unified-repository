@@ -169,19 +169,26 @@ class RepairCoordinator:
 
     @staticmethod
     def record_validation(
-        plan: RepairPlan, *, tests_passed: bool, independent_reviewer: str | None
+        plan: RepairPlan,
+        *,
+        tests_passed: bool,
+        test_evidence_id: str | None,
+        independent_reviewer: str | None,
+        eib_approved: bool = False,
     ) -> RepairPlan:
-        """Advance only the review state; caller must supply real test evidence."""
+        """Record validation; staging requires an explicit independent EIB approval."""
         if plan.state != RepairState.VALIDATION_REQUIRED:
             plan.blockers.append("Plan is not awaiting validation.")
             plan.state = RepairState.BLOCKED
-        elif not tests_passed:
-            plan.blockers.append("Validation failed; preserve the failure artifacts.")
+        elif not tests_passed or not test_evidence_id or not test_evidence_id.strip():
+            plan.blockers.append("Passing tests and a traceable test evidence ID are required.")
             plan.state = RepairState.BLOCKED
         elif not independent_reviewer or not independent_reviewer.strip():
             plan.blockers.append("An independent reviewer is required.")
             plan.state = RepairState.INDEPENDENT_REVIEW_REQUIRED
+        elif not eib_approved:
+            plan.blockers.append("Explicit EIB approval is required before staging.")
+            plan.state = RepairState.INDEPENDENT_REVIEW_REQUIRED
         else:
-            # This means review is recorded, not that production deployment is authorized.
             plan.state = RepairState.APPROVED_FOR_STAGING
         return plan

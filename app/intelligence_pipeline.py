@@ -119,12 +119,15 @@ def _optimization_findings(payload: ComparativeAnalysisInput, analysis: dict[str
 
 def _diagnostics(analysis: dict[str, Any], evidence: dict[str, Any], providers: dict[str, Any]) -> dict[str, Any]:
     blocked = [item["engine_id"] for item in analysis.get("engines", []) if str(item.get("status", "")).startswith("BLOCKED")]
+    adaptive = evidence.get("adaptive_assessment", {})
     missing_providers = [name for name, ready in providers.items() if ready is False]
     issues = []
-    if not evidence["source_verified"]:
-        issues.append("Input source has not been independently marked verified.")
-    if not evidence["fresh_within_180_seconds"]:
-        issues.append("Input evidence is missing, stale or has an invalid timestamp.")
+    if adaptive.get("status", "UNVERIFIED") != "VERIFIED":
+        issues.append("EIB evidence tier is " + str(adaptive.get("status", "UNVERIFIED")) + "; trusted release remains blocked.")
+    if adaptive.get("status") == "CONFLICTING":
+        issues.append("EIB detected conflicting source evidence; quarantine and reconcile before trusted use.")
+    if adaptive.get("eligible_observation_count", 0) == 0:
+        issues.append("No current eligible source observations were supplied to EIB.")
     if blocked:
         issues.append("Some analytical engines lack required inputs: " + ", ".join(blocked))
     if missing_providers:

@@ -45,7 +45,7 @@ async def market_events(
     url = f"https://api.the-odds-api.com/v4/sports/{sport}/odds/"
     try:
         client = get_shared_client()
-            response = await signal_request(client, "GET", url, params={
+        response = await signal_request(client, "GET", url, params={
                 "apiKey": key, "regions": regions, "markets": markets, "oddsFormat": "american"
             })
         if response.status_code == 401:

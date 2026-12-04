@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.modules import MODULES
 from app.routes import router as integration_router
-from app.signal import probe, host_metrics, open_shared_client, close_shared_client, get_shared_client
+import app.signal as signal_engine
+from app.signal import open_shared_client, close_shared_client, get_shared_client
 import httpx
 from datetime import datetime, timezone
 from app.weather import router as weather_router
@@ -60,13 +61,13 @@ async def connection_signal() -> dict:
         ("espn", "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"),
     ]
     client = get_shared_client()
-    checks = await asyncio.gather(*(probe(client, name, url) for name, url in targets))
+    checks = await asyncio.gather(*(signal_engine.probe(client, name, url) for name, url in targets))
     connected = sum(1 for item in checks if item["status"] == "CONNECTED")
     ratio = connected / len(checks)
     signal = "STRONG" if ratio >= 0.8 else ("DEGRADED" if ratio >= 0.4 else "WEAK")
     return {"signal": signal, "connected_count": connected, "probe_count": len(checks),
             "success_ratio": round(ratio, 2), "retrieved_at": datetime.now(timezone.utc).isoformat(),
-            "checks": checks, "host_metrics": host_metrics(),
+            "checks": checks, "host_metrics": signal_engine.host_metrics(),
             "policy": "Independent routes are measured separately; no single failed provider is treated as total internet loss."}
 
 @app.get("/health", tags=["operations"])

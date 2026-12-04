@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import httpx
+from app.signal import signal_request_sync
 
 BASE_URL = os.getenv("BERGAN_BASE_URL", "https://lion-bergan-integration.onrender.com").rstrip("/")
 TOKEN = os.getenv("BERGAN_INGEST_TOKEN", "")
@@ -11,7 +12,7 @@ def main() -> int:
     headers = {"Authorization": f"Bearer {TOKEN}"} if TOKEN else {}
     try:
         with httpx.Client(timeout=httpx.Timeout(180.0, connect=15.0), headers=headers) as client:
-            response = client.post(f"{BASE_URL}/api/v1/broadcasts/ingest/run", params={"max_events": 200})
+            response = signal_request_sync(client, "POST", f"{BASE_URL}/api/v1/broadcasts/ingest/run", params={"max_events": 200})
             response.raise_for_status()
             payload = response.json()
             print(json.dumps({

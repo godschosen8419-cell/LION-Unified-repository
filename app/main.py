@@ -86,6 +86,8 @@ def system_status() -> dict:
             "odds_api_configured": bool(current.odds_api_key),
             "sports_data_api_configured": bool(current.sports_data_api_key),
             "weather_api_configured": bool(current.weather_api_key),
+            "openai_api_configured": bool(current.openai_api_key),
+            "gemini_api_configured": bool(current.gemini_api_key),
         },
     }
 

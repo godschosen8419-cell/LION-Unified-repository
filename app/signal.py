@@ -85,6 +85,35 @@ async def probe(client: httpx.AsyncClient,name: str,url: str,**kwargs) -> dict[s
         return {"name":name,"host":_host(url),"status":"NETWORK_ERROR",
             "latency_ms":round((time.monotonic()-started)*1000,2)}
 
+def signal_request_sync(client: httpx.Client, method: str, url: str, **kwargs):
+    """Synchronous companion for cron/CLI connectors; writes are never retried."""
+    host=_host(url)
+    attempts=3 if method.upper() in {"GET","HEAD","OPTIONS"} else 1
+    last_error=None
+    for attempt in range(attempts):
+        started=time.monotonic()
+        try:
+            response=client.request(method,url,**kwargs)
+            elapsed=round((time.monotonic()-started)*1000,2)
+            ok=200 <= response.status_code < 400
+            _HISTORY[host].append({"at":_now(),"ok":ok,"latency_ms":elapsed,
+                "status_code":response.status_code,"attempt":attempt+1,"transport":"sync"})
+            if response.status_code in _RETRYABLE and attempt < attempts-1:
+                time.sleep(0.25*(2**attempt)+random.uniform(0.02,0.12))
+                continue
+            return response
+        except (httpx.TimeoutException,httpx.NetworkError,httpx.RemoteProtocolError) as exc:
+            elapsed=round((time.monotonic()-started)*1000,2)
+            last_error=exc
+            _HISTORY[host].append({"at":_now(),"ok":False,"latency_ms":elapsed,
+                "error":type(exc).__name__,"attempt":attempt+1,"transport":"sync"})
+            if attempt < attempts-1:
+                time.sleep(0.25*(2**attempt)+random.uniform(0.02,0.12))
+                continue
+            raise
+    if last_error: raise last_error
+    raise httpx.RequestError("signal engine request failed",request=httpx.Request(method,url))
+
 def host_metrics() -> list[dict[str,Any]]:
     out=[]
     for host,samples in _HISTORY.items():

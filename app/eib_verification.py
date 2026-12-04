@@ -1,8 +1,4 @@
-"""EIB evidence gate: provenance, freshness, integrity and independent corroboration.
-
-This module never fetches arbitrary URLs. It evaluates evidence already collected by
-BERGAN/provider adapters and refuses to label unverified evidence as verified.
-"""
+"""EIB evidence gate for source provenance, freshness, integrity and corroboration."""
 from __future__ import annotations
 
 import hashlib
@@ -15,26 +11,27 @@ from fastapi import APIRouter
 
 router = APIRouter()
 
-# Provider identities are explicit. ESPN is useful schedule metadata but is not
-# treated as an official league feed or bookmaker source.
+# Source IDs represent upstream providers, not wrappers or package names.
 TRUSTED_SOURCES = {
-    "espn": {"domains": {"site.api.espn.com"}, "class": "unofficial_metadata"},
-    "the_odds_api": {"domains": {"api.the-odds-api.com"}, "class": "licensed_market_aggregator"},
-    "sportsdataio": {"domains": {"api.sportsdata.io"}, "class": "commercial_sports_data"},
-    "open_meteo": {"domains": {"api.open-meteo.com"}, "class": "weather_aggregator"},
-    "noaa_nws": {"domains": {"api.weather.gov"}, "class": "official_government"},
-    "met_norway": {"domains": {"api.met.no"}, "class": "national_meteorological_service"},
-    "google_gemini": {"domains": {"generativelanguage.googleapis.com"}, "class": "model_provider"},
+    "espn": {"domains": {"site.api.espn.com"}, "class": "unofficial_metadata",
+             "independent_group": "espn", "requires_auth": False},
+    "the_odds_api": {"domains": {"api.the-odds-api.com"}, "class": "market_aggregator",
+                     "independent_group": "the_odds_api", "requires_auth": True},
+    "sportsdataio": {"domains": {"api.sportsdata.io"}, "class": "commercial_sports_data",
+                     "independent_group": "sportsdataio", "requires_auth": True},
+    "open_meteo": {"domains": {"api.open-meteo.com"}, "class": "weather_aggregator",
+                   "independent_group": "open_meteo", "requires_auth": False},
+    "noaa_nws": {"domains": {"api.weather.gov"}, "class": "official_government",
+                 "independent_group": "noaa_nws", "requires_auth": False},
+    "met_norway": {"domains": {"api.met.no"}, "class": "national_meteorological_service",
+                   "independent_group": "met_norway", "requires_auth": False},
+    "google_gemini": {"domains": {"generativelanguage.googleapis.com"}, "class": "model_provider",
+                      "independent_group": "google_gemini", "requires_auth": True},
 }
 
 MAX_AGE_SECONDS = {
-    "live_score": 180,
-    "odds": 120,
-    "injury": 900,
-    "weather": 1800,
-    "schedule": 86400,
-    "historical": 31536000,
-    "general": 3600,
+    "live_score": 180, "odds": 120, "injury": 900, "weather": 1800,
+    "schedule": 86400, "historical": 31536000, "general": 3600,
 }
 
 
@@ -61,19 +58,20 @@ def _read_payload_path(payload: Any, path: str) -> Any:
             raise KeyError(path)
     return value
 
+
 def _verify_one(item: dict[str, Any], now: datetime, max_age: int) -> dict[str, Any]:
     source_id = str(item.get("source_id", "")).strip().lower()
     source = TRUSTED_SOURCES.get(source_id)
     if not source:
         return {"source_id": source_id or None, "status": "UNTRUSTED_SOURCE", "accepted": False}
 
-    url = str(item.get("url", "")).strip()
-    parsed_url = urlparse(url)
+    parsed_url = urlparse(str(item.get("url", "")).strip())
     if parsed_url.scheme != "https" or parsed_url.hostname not in source["domains"]:
         return {"source_id": source_id, "status": "SOURCE_URL_MISMATCH", "accepted": False}
-
     if item.get("http_status") != 200:
         return {"source_id": source_id, "status": "UPSTREAM_NOT_SUCCESSFUL", "accepted": False}
+    if source["requires_auth"] and item.get("authenticated") is not True:
+        return {"source_id": source_id, "status": "AUTHENTICATION_NOT_PROVEN", "accepted": False}
 
     payload = item.get("payload")
     if payload is None or payload == {} or payload == []:
@@ -83,7 +81,6 @@ def _verify_one(item: dict[str, Any], now: datetime, max_age: int) -> dict[str, 
         retrieved_at = _parse_time(str(item.get("retrieved_at", "")))
     except (TypeError, ValueError):
         return {"source_id": source_id, "status": "INVALID_TIMESTAMP", "accepted": False}
-
     age = (now - retrieved_at).total_seconds()
     if age < -60:
         return {"source_id": source_id, "status": "FUTURE_TIMESTAMP", "accepted": False}
@@ -97,23 +94,43 @@ def _verify_one(item: dict[str, Any], now: datetime, max_age: int) -> dict[str, 
         return {"source_id": source_id, "status": "INCOMPLETE_DATA", "accepted": False,
                 "declared_count": declared_count, "record_count": record_count}
 
+    grounded_facts = []
+    facts = item.get("facts", [])
+    if not isinstance(facts, list):
+        return {"source_id": source_id, "status": "INVALID_FACTS", "accepted": False}
+    for fact in facts:
+        if not isinstance(fact, dict) or not isinstance(fact.get("path"), str) or "value" not in fact:
+            return {"source_id": source_id, "status": "UNGROUNDED_FACT", "accepted": False}
+        try:
+            actual = _read_payload_path(payload, fact["path"])
+        except KeyError:
+            return {"source_id": source_id, "status": "FACT_NOT_IN_PAYLOAD", "accepted": False}
+        if actual != fact["value"]:
+            return {"source_id": source_id, "status": "FACT_VALUE_MISMATCH", "accepted": False}
+        grounded_facts.append({
+            "key": str(fact.get("key", fact["path"])),
+            "value": fact["value"],
+        })
+
     return {
         "source_id": source_id, "status": "SOURCE_EVIDENCE_ACCEPTED", "accepted": True,
-        "source_class": source["class"], "url": url, "retrieved_at": retrieved_at.isoformat(),
+        "source_class": source["class"], "independent_group": source["independent_group"],
+        "authenticated": bool(item.get("authenticated")) if source["requires_auth"] else None,
+        "url": str(item.get("url")), "retrieved_at": retrieved_at.isoformat(),
         "age_seconds": max(0, int(age)), "payload_sha256": _payload_hash(payload),
-        "record_count": record_count,
+        "record_count": record_count, "grounded_facts": grounded_facts,
     }
 
 
 def verify_evidence(request: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
-    """Evaluate source evidence; never infer authentication from a configured key."""
+    """Evaluate BERGAN evidence; never infer authentication from a configured key."""
     now = now or datetime.now(timezone.utc)
     data_type = str(request.get("data_type", "general")).lower()
     max_age = int(request.get("max_age_seconds") or MAX_AGE_SECONDS.get(data_type, 3600))
     evidence = request.get("evidence")
     if not isinstance(evidence, list) or not evidence:
         return {"status": "REJECTED", "verified": False, "reason": "NO_SOURCE_EVIDENCE",
-                "evidence": [], "retrieved_at": now.isoformat()}
+                "checks": [], "retrieved_at": now.isoformat()}
 
     checks = [
         _verify_one(item, now, max_age) if isinstance(item, dict)
@@ -121,33 +138,31 @@ def verify_evidence(request: dict[str, Any], now: datetime | None = None) -> dic
         for item in evidence
     ]
     accepted = [item for item in checks if item.get("accepted")]
-    distinct_sources = {item["source_id"] for item in accepted}
+    independent_groups = {item["independent_group"] for item in accepted}
 
-    # Facts are caller-normalized keys, e.g. event:123:home_score. A fact is
-    # corroborated only when the same key/value appears in two accepted sources.
     fact_sources: dict[str, dict[str, set[str]]] = {}
-    for item in evidence:
-        if not isinstance(item, dict) or item.get("source_id") not in distinct_sources:
-            continue
-        for fact in item.get("facts", []) if isinstance(item.get("facts", []), list) else []:
-            if not isinstance(fact, dict) or "key" not in fact or "value" not in fact:
-                continue
+    for checked in accepted:
+        for fact in checked["grounded_facts"]:
             value = json.dumps(fact["value"], sort_keys=True, separators=(",", ":"))
-            fact_sources.setdefault(str(fact["key"]), {}).setdefault(value, set()).add(item["source_id"])
+            fact_sources.setdefault(fact["key"], {}).setdefault(value, set()).add(
+                checked["independent_group"]
+            )
 
     corroborated_facts = [
-        {"key": key, "value": json.loads(value), "source_count": len(source_ids)}
+        {"key": key, "value": json.loads(value), "independent_source_count": len(groups)}
         for key, values in fact_sources.items()
-        for value, source_ids in values.items() if len(source_ids) >= 2
+        for value, groups in values.items() if len(groups) >= 2
     ]
-    critical = bool(request.get("require_independent_corroboration", data_type in {"live_score", "odds", "injury"}))
+    critical = bool(request.get(
+        "require_independent_corroboration",
+        data_type in {"live_score", "odds", "injury"},
+    ))
     corroboration_ok = bool(corroborated_facts) if critical else True
-    source_ok = len(accepted) > 0
-    verified = source_ok and corroboration_ok and len(accepted) == len(checks)
+    verified = bool(accepted) and corroboration_ok and len(accepted) == len(checks)
 
     if verified:
         status, reason = "VERIFIED", "ALL_EVIDENCE_PASSED"
-    elif not source_ok:
+    elif not accepted:
         status, reason = "REJECTED", "NO_ACCEPTED_SOURCE_EVIDENCE"
     elif not corroboration_ok:
         status, reason = "REVIEW_REQUIRED", "INDEPENDENT_CORROBORATION_MISSING"
@@ -156,17 +171,21 @@ def verify_evidence(request: dict[str, Any], now: datetime | None = None) -> dic
 
     return {
         "status": status, "verified": verified, "reason": reason,
-        "data_type": data_type, "distinct_accepted_sources": sorted(distinct_sources),
+        "data_type": data_type, "distinct_accepted_sources": sorted(
+            item["source_id"] for item in accepted
+        ),
+        "independent_source_groups": sorted(independent_groups),
         "accepted_source_count": len(accepted), "corroborated_facts": corroborated_facts,
         "checks": checks, "retrieved_at": now.isoformat(),
-        "policy": "A configured credential is not proof of authentication; provider HTTP evidence and data provenance are required.",
+        "policy": "Credentialed providers require explicit authentication evidence; facts must match raw payloads; critical data needs independent corroboration.",
     }
 
 
 @router.get("/api/v1/eib/sources", tags=["eib"])
 def eib_sources() -> dict[str, Any]:
     return {"sources": [
-        {"id": source_id, "domains": sorted(meta["domains"]), "class": meta["class"]}
+        {"id": source_id, "domains": sorted(meta["domains"]), "class": meta["class"],
+         "independent_group": meta["independent_group"], "requires_auth": meta["requires_auth"]}
         for source_id, meta in TRUSTED_SOURCES.items()
     ]}
 

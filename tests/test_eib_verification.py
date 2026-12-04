@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
-from app.eib_verification import EvidenceAssessmentRequest, SourceObservation, assess_evidence
+from app.eib_verification import EvidenceAssessmentRequest, SourceObservation, assess_evidence, sign_source_observation
 from app.main import app
 
 client = TestClient(app)
@@ -30,14 +30,27 @@ def test_connected_single_provider_is_provisional_not_verified():
     assert result["recommendation_authorized"] is False
 
 
-def test_two_independent_identified_providers_can_reach_verified_tier():
+def test_two_independent_attested_providers_can_reach_verified_tier(monkeypatch):
+    monkeypatch.setenv("EIB_ATTESTATION_SECRET", "test-secret-that-is-at-least-32-characters")
+    sources = [observation("provider-a"), observation("provider-b")]
+    for source in sources:
+        source.attestation_signature = sign_source_observation(source)
     result = assess_evidence(EvidenceAssessmentRequest(
         subject="test score",
-        observations=[observation("provider-a"), observation("provider-b")],
+        observations=sources,
     ))
     assert result["status"] == "VERIFIED"
     assert result["data_use"] == "TRUSTED_DATA_PIPELINE"
 
+
+
+def test_client_assertions_cannot_self_certify_provider_identity():
+    result = assess_evidence(EvidenceAssessmentRequest(
+        subject="test score",
+        observations=[observation("provider-a"), observation("provider-b")],
+    ))
+    assert result["status"] == "CORROBORATED"
+    assert result["identity_confirmed_provider_count"] == 0
 
 def test_shared_upstream_does_not_count_as_independent():
     a = observation("mirror-a")

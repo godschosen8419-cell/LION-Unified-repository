@@ -69,7 +69,8 @@ def test_authentication_change_requires_security_review():
 def test_passing_tests_without_independent_reviewer_does_not_promote():
     plan = RepairCoordinator().assess(report(), candidate())
     result = RepairCoordinator.record_validation(
-        plan, tests_passed=True, independent_reviewer=None
+        plan, tests_passed=True, test_evidence_id="CI-123",
+        independent_reviewer=None, eib_approved=False
     )
     assert result.state == RepairState.INDEPENDENT_REVIEW_REQUIRED
 
@@ -77,6 +78,24 @@ def test_passing_tests_without_independent_reviewer_does_not_promote():
 def test_failed_validation_blocks_plan():
     plan = RepairCoordinator().assess(report(), candidate())
     result = RepairCoordinator.record_validation(
-        plan, tests_passed=False, independent_reviewer="EIB"
+        plan, tests_passed=False, test_evidence_id=None,
+        independent_reviewer="EIB", eib_approved=False
     )
     assert result.state == RepairState.BLOCKED
+
+def test_reviewer_without_eib_approval_cannot_stage():
+    plan = RepairCoordinator().assess(report(), candidate())
+    result = RepairCoordinator.record_validation(
+        plan, tests_passed=True, test_evidence_id="CI-456",
+        independent_reviewer="independent-reviewer", eib_approved=False
+    )
+    assert result.state == RepairState.INDEPENDENT_REVIEW_REQUIRED
+
+
+def test_explicit_eib_approval_allows_staging_only():
+    plan = RepairCoordinator().assess(report(), candidate())
+    result = RepairCoordinator.record_validation(
+        plan, tests_passed=True, test_evidence_id="CI-789",
+        independent_reviewer="EIB", eib_approved=True
+    )
+    assert result.state == RepairState.APPROVED_FOR_STAGING

@@ -175,7 +175,7 @@ async def discover_events(
 
     timeout = httpx.Timeout(12.0, connect=5.0)
     client = get_shared_client()
-        results = await asyncio.gather(*[
+    results = await asyncio.gather(*[
             _fetch_league(client, s, l, date, limit) for s, l in targets
         ])
     events = [event for result in results for event in result["events"]]
@@ -241,7 +241,7 @@ async def run_ingestion(
     retrieved = datetime.now(timezone.utc)
     timeout = httpx.Timeout(12.0, connect=5.0)
     client = get_shared_client()
-        league_results = await asyncio.gather(*[
+    league_results = await asyncio.gather(*[
             _fetch_league(client, s, l, None, 100) for s, l in targets
         ])
         normalized = [e for result in league_results for e in result["events"]]
@@ -263,7 +263,7 @@ async def run_ingestion(
         summary_by_id = {e["event_id"]: data for e, data in zip(active, summaries)}
 
     client = get_shared_client()
-        checks = await fetch_network_schedule_sources(client)
+    checks = await fetch_network_schedule_sources(client)
     return {
         "retrieved_at": _utc(),
         "broadcasters": NETWORK_SOURCES,

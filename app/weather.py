@@ -132,7 +132,7 @@ async def weather_company(client: httpx.AsyncClient, lat: float, lon: float):
 async def ensemble(latitude: float=Query(...,ge=-90,le=90),
                    longitude: float=Query(...,ge=-180,le=180)):
     client = get_shared_client()
-        results = await asyncio.gather(weather_company(client,latitude,longitude),
+    results = await asyncio.gather(weather_company(client,latitude,longitude),
             noaa(client,latitude,longitude),open_meteo(client,latitude,longitude),
             met_norway(client,latitude,longitude))
     live = [x for x in results if x["is_live"]]

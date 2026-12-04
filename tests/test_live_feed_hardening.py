@@ -69,20 +69,15 @@ def test_market_events_fetches_each_requested_sport(monkeypatch: pytest.MonkeyPa
             return None
 
     class FakeClient:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
+        pass
 
-        async def __aenter__(self):
-            return self
+    async def fake_signal_request(client, method, url, **kwargs):
+        assert method == "GET"
+        requested_urls.append(url)
+        return FakeResponse()
 
-        async def __aexit__(self, *args) -> None:
-            return None
-
-        async def get(self, url: str, **kwargs):
-            requested_urls.append(url)
-            return FakeResponse()
-
-    monkeypatch.setattr(routes.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(routes, "get_shared_client", lambda: FakeClient())
+    monkeypatch.setattr(routes, "signal_request", fake_signal_request)
     result = asyncio.run(routes.market_events(
         sport="americanfootball_nfl",
         sports="americanfootball_nfl,basketball_nba,icehockey_nhl",

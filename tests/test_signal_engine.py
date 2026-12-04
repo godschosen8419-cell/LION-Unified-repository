@@ -11,7 +11,8 @@ def test_signal_endpoint_reports_independent_paths(monkeypatch):
         return {"name":name,"host":"example.test","status":"CONNECTED",
                 "http_status":200,"latency_ms":10.0}
     monkeypatch.setattr(main.signal_engine, "probe", connected)
-    response = client.get("/api/v1/system/signal")
+    with TestClient(app) as test_client:
+        response = test_client.get("/api/v1/system/signal")
     assert response.status_code == 200
     body = response.json()
     assert body["signal"] == "STRONG"
@@ -23,7 +24,8 @@ def test_provider_health_uses_active_probes(monkeypatch):
         return {"name":name,"host":"provider.test","status":"CONNECTED",
                 "http_status":200,"latency_ms":12.0}
     monkeypatch.setattr(routes, "probe", connected)
-    response = client.get("/api/v1/providers/health")
+    with TestClient(app) as test_client:
+        response = test_client.get("/api/v1/providers/health")
     assert response.status_code == 200
     body = response.json()
     assert body["connected_count"] >= 4

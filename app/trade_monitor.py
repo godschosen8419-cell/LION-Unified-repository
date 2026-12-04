@@ -16,6 +16,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlparse
 import httpx
+from app.signal import get_shared_client, signal_request
 from fastapi import APIRouter, Query
 
 router=APIRouter(prefix="/api/v1/sports/trades",tags=["trade-and-roster-intelligence"])
@@ -123,21 +124,21 @@ async def poll_espn_once()->dict[str,Any]:
  started=_now();errors=[];items=[]
  timeout=httpx.Timeout(12.0,connect=5.0)
  headers={"User-Agent":"LION-Sports-Intelligence/1.0 (+trade-news-monitor)"}
- async with httpx.AsyncClient(timeout=timeout,headers=headers,follow_redirects=True) as client:
-  async def fetch_feed(name,url):
-   try:
-    response=await client.get(url);response.raise_for_status()
-    return _xml_items(response.text,name,url),None
-   except Exception as exc:return [],f"{name}: {type(exc).__name__}: {str(exc)[:180]}"
-  results=await asyncio.gather(*[fetch_feed(n,u) for n,u in ESPN_FEEDS.items()])
-  for rows,error in results:
-   items.extend(rows)
-   if error:errors.append(error)
+ client = get_shared_client()
+ async def fetch_feed(name,url):
   try:
-   response=await client.get(ESPN_NOW_API);response.raise_for_status()
-   items.extend(_normalize_api(response.json()))
-  except Exception as exc:
-   errors.append(f"ESPN Now API: {type(exc).__name__}: {str(exc)[:180]}")
+   response=await signal_request(client, "GET", url, headers=headers);response.raise_for_status()
+   return _xml_items(response.text,name,url),None
+  except Exception as exc:return [],f"{name}: {type(exc).__name__}: {str(exc)[:180]}"
+ results=await asyncio.gather(*[fetch_feed(n,u) for n,u in ESPN_FEEDS.items()])
+ for rows,error in results:
+  items.extend(rows)
+  if error:errors.append(error)
+ try:
+  response=await signal_request(client, "GET", ESPN_NOW_API, headers=headers);response.raise_for_status()
+  items.extend(_normalize_api(response.json()))
+ except Exception as exc:
+  errors.append(f"ESPN Now API: {type(exc).__name__}: {str(exc)[:180]}")
  signals=[]
  for item in items:
   record=_store(item)

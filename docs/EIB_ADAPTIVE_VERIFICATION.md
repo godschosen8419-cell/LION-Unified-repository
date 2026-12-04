@@ -4,13 +4,13 @@
 EIB distinguishes endpoint connectivity from evidence trust. A responding API is not proof that its data is accurate. Missing conventional verification is also not proof that the data is false.
 
 ## Evidence tiers
-- **VERIFIED** — at least two independent provider groups supply fresh successful HTTPS observations and both provider identities are confirmed by valid server-side HMAC attestations tied to the provider, URL, timestamp, response status, independence group and payload hash.
-- **CORROBORATED** — at least two independent provider groups supply fresh successful HTTPS observations, but identity confirmation is incomplete.
+- **VERIFIED** — at least two independent provider groups corroborate the same normalized claim through fresh successful HTTPS observations, and both provider identities are confirmed by valid server-side HMAC attestations tied to the provider, URL, timestamp, response status, independence group and payload hash.
+- **CORROBORATED** — at least two independent provider groups corroborate the same normalized claim through fresh successful HTTPS observations, but identity confirmation is incomplete.
 - **PROVISIONAL** — one eligible provider observation exists; usable only for restricted analysis.
 - **UNVERIFIED** — no eligible supporting observations; investigation only.
 - **CONFLICTING** — material disagreement is known; quarantine for conflict review.
 
-Mirrors or providers sharing an upstream source must share an independence group and cannot be counted as independent corroboration.
+Mirrors or providers sharing an upstream source must share an independence group and cannot be counted as independent corroboration. Different normalized claim fingerprints trigger CONFLICTING status and quarantine; endpoint health without a claim payload is not corroboration.
 
 ## Data-use boundaries
 Provisional and corroborated data can be collected, inspected, compared, and used in explicitly labeled restricted analysis. They cannot be represented as verified or independently authorize predictions, scoreboard publication, or other consequential outputs. A verified evidence tier is necessary but not sufficient for release; model calibration, end-to-end gates, and human review remain separate controls.

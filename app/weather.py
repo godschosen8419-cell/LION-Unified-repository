@@ -4,6 +4,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any
 import httpx
+from app.signal import signal_request
 from fastapi import APIRouter, Query
 
 router = APIRouter(prefix="/api/v1/weather", tags=["weather"])
@@ -22,7 +23,7 @@ def failed(provider: str, status: str, detail: str | None = None) -> dict[str, A
 
 async def open_meteo(client: httpx.AsyncClient, lat: float, lon: float):
     try:
-        r = await client.get("https://api.open-meteo.com/v1/forecast", params={
+        r = await signal_request(client, "GET", "https://api.open-meteo.com/v1/forecast", params={
             "latitude": lat, "longitude": lon,
             "current": "temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,weather_code",
             "hourly": "temperature_2m,precipitation_probability,precipitation,wind_speed_10m",
@@ -49,12 +50,12 @@ async def open_meteo(client: httpx.AsyncClient, lat: float, lon: float):
 async def noaa(client: httpx.AsyncClient, lat: float, lon: float):
     headers = {"User-Agent":UA,"Accept":"application/geo+json"}
     try:
-        p = await client.get(f"https://api.weather.gov/points/{lat:.4f},{lon:.4f}",headers=headers)
+        p = await signal_request(client, "GET", f"https://api.weather.gov/points/{lat:.4f},{lon:.4f}",headers=headers)
         p.raise_for_status()
         url = (p.json().get("properties") or {}).get("forecastHourly")
         if not url:
             return failed("noaa_nws","INVALID_PROVIDER_PAYLOAD")
-        r = await client.get(url,headers=headers)
+        r = await signal_request(client, "GET", url,headers=headers)
         r.raise_for_status()
         periods = (r.json().get("properties") or {}).get("periods") or []
         if not periods:
@@ -75,7 +76,7 @@ async def noaa(client: httpx.AsyncClient, lat: float, lon: float):
 
 async def met_norway(client: httpx.AsyncClient, lat: float, lon: float):
     try:
-        r = await client.get("https://api.met.no/weatherapi/locationforecast/2.0/compact",
+        r = await signal_request(client, "GET", "https://api.met.no/weatherapi/locationforecast/2.0/compact",
             params={"lat":f"{lat:.4f}","lon":f"{lon:.4f}"},
             headers={"User-Agent":UA,"Accept":"application/json"})
         r.raise_for_status()
@@ -105,8 +106,8 @@ async def weather_company(client: httpx.AsyncClient, lat: float, lon: float):
     params = {"geocode":f"{lat},{lon}","language":"en-US","units":"e","format":"json","apiKey":key}
     try:
         c,f = await asyncio.gather(
-            client.get("https://api.weather.com/v3/wx/observations/current",params=params),
-            client.get("https://api.weather.com/v3/wx/forecast/daily/5day",params=params))
+            signal_request(client, "GET", "https://api.weather.com/v3/wx/observations/current",params=params),
+            signal_request(client, "GET", "https://api.weather.com/v3/wx/forecast/daily/5day",params=params))
         c.raise_for_status(); f.raise_for_status()
         current,daily = c.json(),f.json()
         days = daily.get("dayOfWeek") or []

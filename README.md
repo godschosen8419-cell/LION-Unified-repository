@@ -17,7 +17,9 @@ The registry documents responsibilities and current integration status. It does 
 - `GET /health` — service health.
 - `GET /api/v1/system/status` — safe readiness flags.
 - `GET /api/v1/system/modules` — architecture registry.
-- `GET /api/v1/providers/health` — provider credential readiness.\n- `GET /api/v1/eib/sources` — EIB's explicit source/host registry.\n- `POST /api/v1/eib/verify-data` — internal evidence verification; requires `EIB_INTERNAL_TOKEN` in backend secrets and the `X-LION-EIB-TOKEN` header.
+- `GET /api/v1/providers/health` — provider credential readiness.
+- `GET /api/v1/eib/sources` — EIB's explicit source/host registry.
+- `POST /api/v1/eib/verify-data` — internal evidence verification; requires `EIB_INTERNAL_TOKEN` in backend secrets and the `X-LION-EIB-TOKEN` header.
 - `GET /api/v1/broadcasts/events` — sports schedules and event metadata.
 - `GET /api/v1/broadcasts/network-sources` — public broadcaster listing discovery.
 - `GET /api/v1/broadcasts/ingest/status` — sports-feed ingestion status.

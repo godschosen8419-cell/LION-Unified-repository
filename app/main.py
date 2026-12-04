@@ -6,6 +6,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.modules import MODULES
 from app.routes import router as integration_router
+from app.signal import probe, host_metrics
+import httpx
+from datetime import datetime, timezone
 from app.weather import router as weather_router
 from app.sports_agents import router as sports_agents_router
 from app.broadcasts import router as broadcasts_router, periodic_ingestion_loop
@@ -43,6 +46,26 @@ def root() -> dict[str, str]:
         "health": "/health",
         "documentation": "/docs",
     }
+
+@app.get("/api/v1/system/signal", tags=["operations"])
+async def connection_signal() -> dict:
+    """Probe independent network paths and report measured connection health."""
+    targets = [
+        ("cloudflare", "https://www.cloudflare.com/cdn-cgi/trace"),
+        ("google", "https://www.google.com/generate_204"),
+        ("github", "https://api.github.com/zen"),
+        ("open_meteo", "https://api.open-meteo.com/v1/forecast?latitude=36.1699&longitude=-115.1398&current=temperature_2m"),
+        ("espn", "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"),
+    ]
+    async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0), follow_redirects=True) as client:
+        checks = await asyncio.gather(*(probe(client, name, url) for name, url in targets))
+    connected = sum(1 for item in checks if item["status"] == "CONNECTED")
+    ratio = connected / len(checks)
+    signal = "STRONG" if ratio >= 0.8 else ("DEGRADED" if ratio >= 0.4 else "WEAK")
+    return {"signal": signal, "connected_count": connected, "probe_count": len(checks),
+            "success_ratio": round(ratio, 2), "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "checks": checks, "host_metrics": host_metrics(),
+            "policy": "Independent routes are measured separately; no single failed provider is treated as total internet loss."}
 
 @app.get("/health", tags=["operations"])
 def health() -> dict[str, str]:

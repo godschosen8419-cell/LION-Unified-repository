@@ -9,6 +9,7 @@ def test_provider_health_reports_active_provider_signals(monkeypatch):
         return {"name":name,"host":"provider.test","status":"CONNECTED",
                 "http_status":200,"latency_ms":15.0}
     monkeypatch.setattr(routes, "probe", good)
+    monkeypatch.setattr(routes, "get_shared_client", lambda: object())
     response = client.get("/api/v1/providers/health")
     assert response.status_code == 200
     body = response.json()

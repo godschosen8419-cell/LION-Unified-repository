@@ -99,6 +99,7 @@ def system_status() -> dict:
             "weather_api_configured":bool(current.weather_api_key),
             "openai_api_configured":bool(current.openai_api_key),
             "gemini_api_configured":bool(current.gemini_api_key),
+            "watchmode_api_configured":bool(current.watchmode_api_key),
         },
     }
 

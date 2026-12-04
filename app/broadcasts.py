@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+from app.signal import get_shared_client, signal_request
 from fastapi import APIRouter, Query
 from app.config import get_settings
 
@@ -149,7 +150,7 @@ async def _fetch_league(client: httpx.AsyncClient, sport: str, league: str,
     if date:
         params["dates"] = date
     try:
-        response = await client.get(url, params=params)
+        response = await signal_request(client, "GET", url, params=params)
         if response.status_code == 404:
             return {"league": league, "status": "UNSUPPORTED_BY_PROVIDER", "events": []}
         response.raise_for_status()
@@ -193,10 +194,10 @@ async def discover_events(
         targets = [(key, l) for l in SPORTS[key]]
 
     timeout = httpx.Timeout(12.0, connect=5.0)
-    async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": "LION-BERGAN/1.0"}) as client:
-        results = await asyncio.gather(*[
-            _fetch_league(client, s, l, date, limit) for s, l in targets
-        ])
+    client = get_shared_client()
+    results = await asyncio.gather(*[
+        _fetch_league(client, s, l, date, limit) for s, l in targets
+    ])
     events = [event for result in results for event in result["events"]]
     events.sort(key=lambda e: e.get("start_time") or "")
     connected = sum(1 for result in results if result["status"] == "CONNECTED")
@@ -259,31 +260,31 @@ async def run_ingestion(
 
     retrieved = datetime.now(timezone.utc)
     timeout = httpx.Timeout(12.0, connect=5.0)
-    async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": "LION-BERGAN/1.0"}) as client:
-        league_results = await asyncio.gather(*[
-            _fetch_league(client, s, l, None, 100) for s, l in targets
-        ])
-        normalized = [e for result in league_results for e in result["events"]]
-        normalized = normalized[:max_events]
+    client = get_shared_client()
+    league_results = await asyncio.gather(*[
+        _fetch_league(client, s, l, None, 100) for s, l in targets
+    ])
+    normalized = [e for result in league_results for e in result["events"]]
+    normalized = normalized[:max_events]
 
-        async def fetch_summary(event: dict[str, Any]) -> dict[str, Any]:
-            if event.get("status_state") != "in":
-                return {}
-            url = f"{ESPN_BASE}/{event['sport']}/{event['league']}/summary"
-            try:
-                response = await client.get(url, params={"event": event["event_id"]})
-                response.raise_for_status()
-                return response.json()
-            except (httpx.HTTPError, ValueError):
-                return {}
+    async def fetch_summary(event: dict[str, Any]) -> dict[str, Any]:
+        if event.get("status_state") != "in":
+            return {}
+        url = f"{ESPN_BASE}/{event['sport']}/{event['league']}/summary"
+        try:
+            response = await signal_request(client, "GET", url, params={"event": event["event_id"]})
+            response.raise_for_status()
+            return response.json()
+        except (httpx.HTTPError, ValueError):
+            return {}
 
-        active = [e for e in normalized if e.get("status_state") == "in"][:30]
-        summaries = await asyncio.gather(*[fetch_summary(e) for e in active])
-        summary_by_id = {e["event_id"]: data for e, data in zip(active, summaries)}
+    active = [e for e in normalized if e.get("status_state") == "in"][:30]
+    summaries = await asyncio.gather(*[fetch_summary(e) for e in active])
+    summary_by_id = {e["event_id"]: data for e, data in zip(active, summaries)}
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=6.0), headers={"User-Agent": "Mozilla/5.0 LION-BERGAN/1.0"}) as second_client:
-        second_feed = await fetch_thesportsdb_day(second_client)
-        network_feeds = await fetch_network_schedule_sources(second_client)
+    client = get_shared_client()
+    second_feed = await fetch_thesportsdb_day(client)
+    network_feeds = await fetch_network_schedule_sources(client)
     second_events = second_feed.get("events", [])
     second_index: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for item in second_events:
@@ -399,7 +400,7 @@ async def fetch_thesportsdb_day(client: httpx.AsyncClient, sport_name: str | Non
     if sport_name:
         params["s"] = sport_name
     try:
-        response = await client.get(f"{THESPORTSDB_BASE}/eventsday.php", params=params)
+        response = await signal_request(client, "GET", f"{THESPORTSDB_BASE}/eventsday.php", params=params)
         response.raise_for_status()
         payload = response.json()
         events = payload.get("events") or []
@@ -474,7 +475,7 @@ async def fetch_network_schedule_sources(client: httpx.AsyncClient) -> dict[str,
             **DISCOVERY_AGGREGATORS}
     async def check(name: str, url: str) -> tuple[str, dict[str, Any]]:
         try:
-            response = await client.get(url, follow_redirects=True)
+            response = await signal_request(client, "GET", url, follow_redirects=True)
             response.raise_for_status()
             parser = _VisibleText()
             parser.feed(response.text)
@@ -500,8 +501,8 @@ async def fetch_network_schedule_sources(client: httpx.AsyncClient) -> dict[str,
 @router.get("/network-sources")
 async def network_sources() -> dict[str, Any]:
     timeout = httpx.Timeout(15.0, connect=6.0)
-    async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": "Mozilla/5.0 LION-BERGAN/1.0"}) as client:
-        checks = await fetch_network_schedule_sources(client)
+    client = get_shared_client()
+    checks = await fetch_network_schedule_sources(client)
     return {
         "retrieved_at": _utc(),
         "broadcasters": NETWORK_SOURCES,
@@ -611,12 +612,12 @@ async def video_availability(
 
     timeout = httpx.Timeout(15.0, connect=6.0)
     try:
-        async with httpx.AsyncClient(timeout=timeout, headers={
-            "X-API-Key": settings.watchmode_api_key,
-            "Accept": "application/json",
-            "User-Agent": "LION-BERGAN/1.0",
-        }) as client:
-            response = await client.get("https://api.watchmode.com/v1/live-events/", params=params)
+        client = get_shared_client()
+        response = await signal_request(client, "GET", "https://api.watchmode.com/v1/live-events/",
+            timeout=timeout,
+            headers={"X-API-Key": settings.watchmode_api_key,
+                     "Accept": "application/json", "User-Agent": "LION-BERGAN/1.0"},
+            params=params)
         if response.status_code in (401, 403):
             return {"status": "INVALID_OR_UNAUTHORIZED_CREDENTIAL_OR_PLAN", "events": [], "http_status": response.status_code}
         if response.status_code == 429:

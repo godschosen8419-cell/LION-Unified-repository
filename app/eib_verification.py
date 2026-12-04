@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import secrets
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Header, HTTPException
 
 router = APIRouter()
 
@@ -191,6 +193,11 @@ def eib_sources() -> dict[str, Any]:
 
 
 @router.post("/api/v1/eib/verify-data", tags=["eib"])
-def eib_verify_data(payload: dict[str, Any]) -> dict[str, Any]:
-    """Verify BERGAN-collected evidence before downstream intelligence consumes it."""
+def eib_verify_data(payload: dict[str, Any], x_lion_eib_token: str | None = Header(default=None)) -> dict[str, Any]:
+    """Verify BERGAN-collected evidence; external calls fail closed without an internal token."""
+    expected = os.getenv("EIB_INTERNAL_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="EIB_INTERNAL_TOKEN is not configured")
+    if not x_lion_eib_token or not secrets.compare_digest(x_lion_eib_token, expected):
+        raise HTTPException(status_code=401, detail="Invalid internal EIB token")
     return verify_evidence(payload)

@@ -32,3 +32,30 @@ def test_unified_pipeline_never_invents_a_pick():
     assert body["governance"]["recommendation_authorized"] is False
     assert body["analysis"]["overall_verdict"] == "NO_VERIFIED_PICK_IN_THIS_ANALYSIS"
     assert len(body["agent_messages"]) >= 4
+
+
+def test_unified_pipeline_allows_restricted_analysis_for_provisional_source():
+    from datetime import datetime, timezone
+    payload = {
+        "sport": "basketball",
+        "event_id": "provisional-event",
+        "team_stats": {"points_per_game": 110.0},
+        "opponent_stats": {"points_per_game": 105.0},
+        "context": {
+            "source_observations": [{
+                "provider_id": "single-feed",
+                "source_url": "https://scores.example/feed",
+                "observed_at": datetime.now(timezone.utc).isoformat(),
+                "http_status": 200,
+                "authenticated": True,
+                "claims": {"score": "3-2", "event_id": "provisional-event"},
+            }]
+        },
+    }
+    response = client.post("/api/v1/intelligence/pipeline/analyze", json=payload)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["governance"]["evidence_tier"] == "PROVISIONAL"
+    assert body["governance"]["restricted_analysis_allowed"] is True
+    assert body["governance"]["recommendation_authorized"] is False
+    assert body["status"] == "RESTRICTED_ANALYSIS_AVAILABLE_RELEASE_BLOCKED"

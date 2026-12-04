@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from app.modules import MODULES
 from app.sports_engines import ComparativeAnalysisInput, analyze_engines
+from app.eib_verification import EvidenceAssessmentRequest, SourceObservation, assess_evidence
 
 router = APIRouter(prefix="/api/v1/intelligence/pipeline", tags=["lion-unified-pipeline"])
 
@@ -118,12 +119,15 @@ def _optimization_findings(payload: ComparativeAnalysisInput, analysis: dict[str
 
 def _diagnostics(analysis: dict[str, Any], evidence: dict[str, Any], providers: dict[str, Any]) -> dict[str, Any]:
     blocked = [item["engine_id"] for item in analysis.get("engines", []) if str(item.get("status", "")).startswith("BLOCKED")]
+    adaptive = evidence.get("adaptive_assessment", {})
     missing_providers = [name for name, ready in providers.items() if ready is False]
     issues = []
-    if not evidence["source_verified"]:
-        issues.append("Input source has not been independently marked verified.")
-    if not evidence["fresh_within_180_seconds"]:
-        issues.append("Input evidence is missing, stale or has an invalid timestamp.")
+    if adaptive.get("status", "UNVERIFIED") != "VERIFIED":
+        issues.append("EIB evidence tier is " + str(adaptive.get("status", "UNVERIFIED")) + "; trusted release remains blocked.")
+    if adaptive.get("status") == "CONFLICTING":
+        issues.append("EIB detected conflicting source evidence; quarantine and reconcile before trusted use.")
+    if adaptive.get("eligible_observation_count", 0) == 0:
+        issues.append("No current eligible source observations were supplied to EIB.")
     if blocked:
         issues.append("Some analytical engines lack required inputs: " + ", ".join(blocked))
     if missing_providers:
@@ -139,12 +143,40 @@ def _diagnostics(analysis: dict[str, Any], evidence: dict[str, Any], providers: 
         "autonomous_repairs_performed": False,
     }
 
+def _adaptive_evidence_assessment(payload: ComparativeAnalysisInput) -> dict[str, Any]:
+    context = payload.context or {}
+    raw_sources = context.get("source_observations", context.get("sources", []))
+    observations: list[SourceObservation] = []
+    invalid_count = 0
+    if isinstance(raw_sources, list):
+        for item in raw_sources:
+            try:
+                observations.append(SourceObservation.model_validate(item))
+            except Exception:
+                invalid_count += 1
+    request = EvidenceAssessmentRequest(
+        subject=f"{payload.sport}:{payload.event_id}",
+        observations=observations,
+        expected_freshness_seconds=int(context.get("expected_freshness_seconds", 180)),
+        known_conflict=bool(context.get("known_source_conflict", False)),
+    )
+    result = assess_evidence(request)
+    result["invalid_observation_count"] = invalid_count
+    if invalid_count:
+        result["verification_gaps"].append("One or more source observations failed schema validation; inspect and resubmit them.")
+    return result
+
+
 def _governance(payload: ComparativeAnalysisInput, evidence: dict[str, Any]) -> dict[str, Any]:
     context = payload.context or {}
+    adaptive = evidence.get("adaptive_assessment", {})
+    tier = adaptive.get("status", "UNVERIFIED")
+    eligible_count = adaptive.get("eligible_observation_count", 0)
     checks = {
-        "source_provenance_complete": evidence["complete"] and evidence["source_url_https"],
-        "source_independently_verified": evidence["source_verified"],
-        "source_fresh": evidence["fresh_within_180_seconds"],
+        "adaptive_evidence_assessed": tier in {"VERIFIED", "CORROBORATED", "PROVISIONAL", "UNVERIFIED", "CONFLICTING"},
+        "source_provenance_present": eligible_count > 0,
+        "source_independently_verified": tier == "VERIFIED",
+        "no_unresolved_source_conflict": tier != "CONFLICTING",
         "probability_present": payload.model_probability is not None,
         "probability_source_present": bool(context.get("model_probability_source")),
         "model_calibration_attested": context.get("model_calibration_status") == "CALIBRATED",
@@ -152,13 +184,22 @@ def _governance(payload: ComparativeAnalysisInput, evidence: dict[str, Any]) -> 
         "market_timestamp_present": bool(context.get("market_timestamp")),
         "opposing_market_prices_for_vig": bool(context.get("opposing_market_prices")),
     }
-    passed = all(checks.values())
+    restricted_analysis_allowed = tier in {"VERIFIED", "CORROBORATED", "PROVISIONAL"}
     return {
         "agent": "EIB",
-        "state": "HUMAN_REVIEW_ELIGIBLE" if passed else "BLOCKED",
+        "state": (
+            "VERIFIED_EVIDENCE_REVIEW_REQUIRED" if tier == "VERIFIED"
+            else "RESTRICTED_ANALYSIS_ALLOWED" if restricted_analysis_allowed
+            else "INVESTIGATION_ONLY" if tier == "UNVERIFIED"
+            else "QUARANTINE_CONFLICT_REVIEW"
+        ),
+        "evidence_tier": tier,
+        "data_use": adaptive.get("data_use", "INVESTIGATION_ONLY"),
+        "verification_gaps": adaptive.get("verification_gaps", []),
         "checks": checks,
+        "restricted_analysis_allowed": restricted_analysis_allowed,
         "recommendation_authorized": False,
-        "reason": "This integration stage does not issue or place bets. Even a complete evidence packet requires independent historical validation and human review.",
+        "reason": "Adaptive evidence tiers permit investigation and clearly labeled restricted analysis while verification continues. No tier in this integration automatically authorizes a prediction, scoreboard publication, or wager; calibration, end-to-end release gates, and independent review remain separate requirements.",
     }
 
 def _message_envelope(trace_id: str, agent: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -207,6 +248,7 @@ def run_unified_analysis(payload: ComparativeAnalysisInput) -> dict[str, Any]:
     trace_id = str(uuid.uuid4())
     providers = _provider_readiness()
     evidence = _source_evidence(payload)
+    evidence["adaptive_assessment"] = _adaptive_evidence_assessment(payload)
     analysis = analyze_engines(payload)
     optimization = _optimization_findings(payload, analysis, evidence)
     diagnostics = _diagnostics(analysis, evidence, providers)
@@ -230,7 +272,7 @@ def run_unified_analysis(payload: ComparativeAnalysisInput) -> dict[str, Any]:
         "gateway": "BERGAN",
         "trace_id": trace_id,
         "pipeline_version": PIPELINE_VERSION,
-        "status": "ANALYSIS_COMPLETE_RECOMMENDATION_BLOCKED" if not governance["recommendation_authorized"] else "HUMAN_REVIEW_REQUIRED",
+        "status": "RESTRICTED_ANALYSIS_AVAILABLE_RELEASE_BLOCKED" if governance["restricted_analysis_allowed"] else ("CONFLICT_REVIEW_REQUIRED" if governance["evidence_tier"] == "CONFLICTING" else "INVESTIGATION_ONLY_RELEASE_BLOCKED"),
         "event_id": payload.event_id,
         "sport": payload.sport,
         "evidence": evidence,

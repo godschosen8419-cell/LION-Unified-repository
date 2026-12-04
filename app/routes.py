@@ -109,7 +109,7 @@ async def current_weather(
     now = _utc()
     try:
         client = get_shared_client()
-            response = await signal_request(client, "GET", "https://api.open-meteo.com/v1/forecast", params={
+        response = await signal_request(client, "GET", "https://api.open-meteo.com/v1/forecast", params={
                 "latitude": latitude, "longitude": longitude,
                 "current": "temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,weather_code",
                 "timezone": "UTC"

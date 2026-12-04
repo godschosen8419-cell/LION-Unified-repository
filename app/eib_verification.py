@@ -116,7 +116,7 @@ def _verify_one(item: dict[str, Any], now: datetime, max_age: int) -> dict[str, 
         "source_id": source_id, "status": "SOURCE_EVIDENCE_ACCEPTED", "accepted": True,
         "source_class": source["class"], "independent_group": source["independent_group"],
         "authenticated": bool(item.get("authenticated")) if source["requires_auth"] else None,
-        "url": str(item.get("url")), "retrieved_at": retrieved_at.isoformat(),
+        "endpoint": f"https://{parsed_url.hostname}{parsed_url.path}", "retrieved_at": retrieved_at.isoformat(),
         "age_seconds": max(0, int(age)), "payload_sha256": _payload_hash(payload),
         "record_count": record_count, "grounded_facts": grounded_facts,
     }

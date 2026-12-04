@@ -20,7 +20,7 @@ This is a discovery register, not an authorization or production-readiness list.
 
 For every connector, BERGAN should record: stable provider ID, canonical hostname, endpoint path (never credential-bearing URL), provider response status, authentication result, retrieval timestamp, provider event ID, schema/version, record count, pagination/completeness evidence, payload SHA-256, and terms/licence review status.
 
-## Admission rules
+The POST /api/v1/eib/verify-data route is fail-closed and requires the server-side EIB_INTERNAL_TOKEN through the X-LION-EIB-TOKEN header. The token must be stored only in backend secret storage. The internal pipeline calls the verifier directly; public clients must not be allowed to assert their own verification result.\n\n## Admission rules
 
 1. A repository, package, or endpoint listing is a discovery lead, not proof that a live endpoint works.
 2. A successful HTTP response is not automatically authenticated, complete, current, or licensed for the intended use.

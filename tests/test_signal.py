@@ -11,6 +11,7 @@ def test_signal_status_reports_multi_path_connectivity(monkeypatch):
         return {"name":name,"host":"example.test","status":"CONNECTED",
                 "http_status":204,"latency_ms":12.0}
     monkeypatch.setattr(main.signal_engine, "probe", good)
+    monkeypatch.setattr(main, "get_shared_client", lambda: object())
     response = client.get("/api/v1/system/signal")
     assert response.status_code == 200
     body = response.json()

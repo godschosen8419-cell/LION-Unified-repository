@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+from app.signal import get_shared_client, signal_request
 
 router = APIRouter(prefix="/api/v1/gemini", tags=["gemini"])
 
@@ -34,12 +35,13 @@ async def generate(request: GenerateRequest) -> dict[str, Any]:
     model = request.model
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(35.0, connect=8.0)) as client:
-            response = await client.post(
-                url,
-                headers={"Content-Type": "application/json", "X-goog-api-key": api_key},
-                json={"contents": [{"parts": [{"text": request.prompt}]}]},
-            )
+        client = get_shared_client()
+        response = await signal_request(
+            client, "POST", url,
+            timeout=httpx.Timeout(35.0, connect=8.0),
+            headers={"Content-Type": "application/json", "X-goog-api-key": api_key},
+            json={"contents": [{"parts": [{"text": request.prompt}]}]},
+        )
         if response.status_code in (400, 401, 403):
             raise HTTPException(status_code=502, detail="Gemini rejected the request or backend credential.")
         if response.status_code == 429:

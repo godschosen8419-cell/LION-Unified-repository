@@ -20,11 +20,15 @@ from app.intelligence_pipeline import router as intelligence_pipeline_router
 from app.trade_monitor import router as trade_monitor_router, periodic_trade_monitor_loop
 from contextlib import asynccontextmanager
 import asyncio
+from datetime import datetime, timezone
+import app.signal as signal_engine
+from app.signal import open_shared_client, close_shared_client, get_shared_client
 
 settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await open_shared_client()
     tasks = [
         asyncio.create_task(periodic_ingestion_loop(), name="lion-broadcast-ingestion"),
         asyncio.create_task(periodic_trade_monitor_loop(), name="lion-espn-trade-monitor"),
@@ -39,6 +43,7 @@ async def lifespan(app: FastAPI):
                 await task
             except asyncio.CancelledError:
                 pass
+        await close_shared_client()
 
 app = FastAPI(title=settings.app_name, version="0.3.0", description="LION BERGAN sports intelligence gateway.", lifespan=lifespan)
 if settings.allowed_origins:
@@ -58,6 +63,28 @@ def root() -> dict[str, str]:
 def health() -> dict[str, str]:
     return {"status":"ok","service":"bergan"}
 
+@app.get("/api/v1/system/signal", tags=["operations"])
+async def connection_signal() -> dict:
+    """Probe independent internet paths and report measured connection quality."""
+    targets = [
+        ("cloudflare", "https://www.cloudflare.com/cdn-cgi/trace"),
+        ("google", "https://www.google.com/generate_204"),
+        ("github", "https://api.github.com/zen"),
+        ("open_meteo", "https://api.open-meteo.com/v1/forecast?latitude=36.1699&longitude=-115.1398&current=temperature_2m"),
+        ("espn", "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"),
+    ]
+    client = get_shared_client()
+    checks = await asyncio.gather(*(signal_engine.probe(client, name, url) for name, url in targets))
+    connected = sum(1 for item in checks if item["status"] == "CONNECTED")
+    ratio = connected / len(checks)
+    return {
+        "signal": "STRONG" if ratio >= 0.8 else ("DEGRADED" if ratio >= 0.4 else "WEAK"),
+        "connected_count": connected, "probe_count": len(checks), "success_ratio": round(ratio, 2),
+        "retrieved_at": datetime.now(timezone.utc).isoformat(), "checks": checks,
+        "host_metrics": signal_engine.host_metrics(),
+        "policy": "Independent paths are measured separately; one failed provider is not treated as total internet loss."
+    }
+
 @app.get("/api/v1/system/status", tags=["system"])
 def system_status() -> dict:
     """Expose safe readiness metadata; never return credential values."""
@@ -70,6 +97,8 @@ def system_status() -> dict:
             "odds_api_configured":bool(current.odds_api_key),
             "sports_data_api_configured":bool(current.sports_data_api_key),
             "weather_api_configured":bool(current.weather_api_key),
+            "openai_api_configured":bool(current.openai_api_key),
+            "gemini_api_configured":bool(current.gemini_api_key),
         },
     }
 

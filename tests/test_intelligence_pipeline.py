@@ -48,6 +48,7 @@ def test_unified_pipeline_allows_restricted_analysis_for_provisional_source():
                 "observed_at": datetime.now(timezone.utc).isoformat(),
                 "http_status": 200,
                 "authenticated": True,
+                "claims": {"score": "3-2", "event_id": "provisional-event"},
             }]
         },
     }

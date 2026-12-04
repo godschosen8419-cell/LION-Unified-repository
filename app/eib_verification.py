@@ -163,10 +163,9 @@ def verify_evidence(request: dict[str, Any], now: datetime | None = None) -> dic
         for key, values in fact_sources.items()
         for value, groups in values.items() if len(groups) >= 2
     ]
-    critical = bool(request.get(
-        "require_independent_corroboration",
-        data_type in {"live_score", "odds", "injury"},
-    ))
+    corroboration_setting = request.get("require_independent_corroboration")
+    critical = (data_type in {"live_score", "odds", "injury"}
+                if corroboration_setting is None else bool(corroboration_setting))
     corroboration_ok = bool(corroborated_facts) if critical else True
     verified = bool(accepted) and corroboration_ok and len(accepted) == len(checks)
 

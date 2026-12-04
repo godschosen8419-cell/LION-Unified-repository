@@ -176,8 +176,8 @@ async def discover_events(
     timeout = httpx.Timeout(12.0, connect=5.0)
     client = get_shared_client()
     results = await asyncio.gather(*[
-            _fetch_league(client, s, l, date, limit) for s, l in targets
-        ])
+        _fetch_league(client, s, l, date, limit) for s, l in targets
+    ])
     events = [event for result in results for event in result["events"]]
     events.sort(key=lambda e: e.get("start_time") or "")
     connected = sum(1 for result in results if result["status"] == "CONNECTED")
@@ -262,6 +262,216 @@ async def run_ingestion(
     summaries = await asyncio.gather(*[fetch_summary(e) for e in active])
     summary_by_id = {e["event_id"]: data for e, data in zip(active, summaries)}
 
+    client = get_shared_client()
+    second_feed = await fetch_thesportsdb_day(client)
+    network_feeds = await fetch_network_schedule_sources(client)
+    second_events = second_feed.get("events", [])
+    second_index: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for item in second_events:
+        pair = (_norm_team(item.get("home_team")), _norm_team(item.get("away_team")))
+        if all(pair):
+            second_index.setdefault(pair, []).append(item)
+
+    reports: list[dict[str, Any]] = []
+    errors = [r["league"] for r in league_results if r["status"] != "CONNECTED"]
+    for event in normalized:
+        if not event.get("event_id") or not event.get("home_team") or not event.get("away_team"):
+            continue
+        state = event.get("status_state")
+        status_map = {"pre": "scheduled", "in": "in_progress", "post": "final"}
+        game_status = status_map.get(state, "unknown")
+        detail = str(event.get("status_detail") or "")
+        if "half" in detail.lower():
+            game_status = "halftime"
+        summary = summary_by_id.get(event["event_id"], {})
+        play_description = None
+        plays = summary.get("plays") or {}
+        play_items = plays.get("items", []) if isinstance(plays, dict) else plays
+        if isinstance(play_items, list) and play_items:
+            last_play = play_items[-1]
+            play_description = last_play.get("text") or last_play.get("shortText")
+        scoring = summary.get("scoringPlays") or []
+        if isinstance(scoring, list) and scoring:
+            play_description = scoring[-1].get("text") or play_description
+        report = ingest_observation(SportsObservation(
+            event_id=event["event_id"],
+            sport=event["sport"],
+            league=event["league"],
+            home_team=event["home_team"],
+            away_team=event["away_team"],
+            source_name="ESPN public scoreboard",
+            source_url=f"{ESPN_BASE}/{event['sport']}/{event['league']}/scoreboard",
+            source_type="public_scoreboard",
+            observed_at=retrieved.isoformat(),
+            game_status=game_status,
+            game_clock=event.get("clock"),
+            period=str(event.get("period")) if event.get("period") is not None else None,
+            home_score=event.get("home_score"),
+            away_score=event.get("away_score"),
+            play_description=play_description,
+            raw_reference=event.get("event_url"),
+        ))
+        report["source"]["summary_feed_connected"] = bool(summary)
+        report["source"]["feed_timestamp_type"] = "BERGAN_FETCH_TIME"
+        report["source"]["provider_event_status"] = event.get("status")
+        report["source"]["broadcasts"] = event.get("broadcasts", [])
+        report["source"]["network_broadcast_cross_checks"] = match_network_listings(event.get("home_team"), event.get("away_team"), network_feeds)
+        pair = (_norm_team(event.get("home_team")), _norm_team(event.get("away_team")))
+        second_matches = second_index.get(pair, [])
+        report["source"]["independent_cross_check"] = {
+            "provider": "TheSportsDB",
+            "status": "MATCHED" if second_matches else "NO_MATCH",
+            "matches": second_matches[:2],
+            "note": "Independent schedule metadata only; not independent live-score confirmation.",
+        }
+        report["analyst"]["calculations"]["feed_enrichment"] = {
+            "summary_feed_connected": bool(summary),
+            "play_description_available": bool(play_description),
+            "independent_schedule_match": bool(second_matches),
+        }
+        reports.append(report)
+
+    live_count = sum(1 for report in reports if report["is_live"])
+    _LAST_INGEST = {
+        "status": "CONNECTED" if any(r["status"] == "CONNECTED" for r in league_results) else "NO_PROVIDER_DATA",
+        "retrieved_at": retrieved.isoformat(),
+        "events_seen": len(normalized),
+        "reports_written": len(reports),
+        "live_events": live_count,
+        "provider_errors": errors,
+        "leagues_connected": [r["league"] for r in league_results if r["status"] == "CONNECTED"],
+        "secondary_provider": second_feed["status"],
+        "secondary_events_seen": len(second_events),
+    }
+    return {**_LAST_INGEST, "reports": reports[:50], "reports_returned": min(len(reports), 50),
+            "agent_pipeline": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
+            "note": "Scores and play details are only populated when the upstream public feed supplies them. Video is not ingested by this endpoint."}
+
+
+@router.get("/ingest/status")
+def ingestion_status() -> dict[str, Any]:
+    return {
+        **_LAST_INGEST,
+        "source": "ESPN public scoreboard + TheSportsDB independent daily schedule",
+        "schedule": "BEST_EFFORT_EVERY_5_MINUTES_WHILE_SERVICE_AWAKE",
+        "automatic_recurring_schedule": True,
+        "secondary_provider": "TheSportsDB",
+    }
+
+
+THESPORTSDB_BASE = "https://www.thesportsdb.com/api/v1/json/123"
+
+def _norm_team(value: str | None) -> str:
+    import re
+    return re.sub(r"[^a-z0-9]", "", (value or "").lower())
+
+async def fetch_thesportsdb_day(client: httpx.AsyncClient, sport_name: str | None = None) -> dict[str, Any]:
+    """Independent schedule metadata source; free tier is not a live-score feed."""
+    day = datetime.now(timezone.utc).date().isoformat()
+    params: dict[str, str] = {"d": day}
+    if sport_name:
+        params["s"] = sport_name
+    try:
+        response = await signal_request(client, "GET", f"{THESPORTSDB_BASE}/eventsday.php", params=params)
+        response.raise_for_status()
+        payload = response.json()
+        events = payload.get("events") or []
+        normalized = []
+        for item in events:
+            normalized.append({
+                "provider": "TheSportsDB",
+                "provider_event_id": item.get("idEvent"),
+                "sport": item.get("strSport"),
+                "league": item.get("strLeague"),
+                "home_team": item.get("strHomeTeam"),
+                "away_team": item.get("strAwayTeam"),
+                "event_name": item.get("strEvent"),
+                "date": item.get("dateEvent"),
+                "time": item.get("strTime"),
+                "venue": item.get("strVenue"),
+                "status": "SCHEDULE_METADATA_ONLY",
+                "source_url": f"{THESPORTSDB_BASE}/eventsday.php",
+            })
+        return {"status": "CONNECTED", "provider": "TheSportsDB", "events": normalized}
+    except (httpx.HTTPError, ValueError):
+        return {"status": "UPSTREAM_UNAVAILABLE", "provider": "TheSportsDB", "events": []}
+
+async def periodic_ingestion_loop() -> None:
+    """Best-effort five-minute polling while this web process is awake."""
+    while True:
+        try:
+            await run_ingestion(max_events=200)
+        except Exception:
+            pass
+        await asyncio.sleep(300)
+
+
+from html.parser import HTMLParser
+
+NETWORK_SOURCES: dict[str, dict[str, str]] = {
+    "NBC": {"kind": "official_schedule", "url": "https://www.nbcsports.com/watch/schedule"},
+    "ABC": {"kind": "official_schedule_via_espn", "url": "https://www.espn.com/watch/schedule/_/type/upcoming"},
+    "TNT": {"kind": "public_schedule_listing", "url": "https://www.tvinsider.com/network/tnt/schedule/"},
+    "TBS": {"kind": "public_schedule_listing", "url": "https://www.tvinsider.com/network/tbs/schedule/"},
+}
+DISCOVERY_AGGREGATORS = {
+    "SportsMediaWatch": "https://www.sportsmediawatch.com/tv-schedules/",
+}
+
+
+class _VisibleText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"script", "style", "noscript", "svg"}:
+            self.skip += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style", "noscript", "svg"} and self.skip:
+            self.skip -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not self.skip:
+            value = " ".join(data.split())
+            if value:
+                self.parts.append(value)
+
+
+async def fetch_network_schedule_sources(client: httpx.AsyncClient) -> dict[str, Any]:
+    """Check public network schedule pages and return grounded discovery text/links."""
+    checks: dict[str, Any] = {}
+    urls = {**{k: v["url"] for k, v in NETWORK_SOURCES.items()},
+            **DISCOVERY_AGGREGATORS}
+    async def check(name: str, url: str) -> tuple[str, dict[str, Any]]:
+        try:
+            response = await signal_request(client, "GET", url, follow_redirects=True)
+            response.raise_for_status()
+            parser = _VisibleText()
+            parser.feed(response.text)
+            visible = parser.parts
+            snippets = [part for part in visible if any(term in part.lower() for term in ("nba", "nfl", "nhl", "mlb", "college", "soccer", "golf", "tennis", "ufc", "nascar")) and len(part) <= 260]
+            return name, {
+                "status": "CONNECTED",
+                "http_status": response.status_code,
+                "source_url": str(response.url),
+                "title_or_schedule_text": visible[:250],
+                "listing_snippets": snippets[:200],
+                "content_type": response.headers.get("content-type"),
+                "data_type": "PUBLIC_LISTING_PAGE_NOT_LIVE_VIDEO",
+            }
+        except (httpx.HTTPError, ValueError):
+            return name, {"status": "UNAVAILABLE", "source_url": url}
+    results = await asyncio.gather(*[check(name, url) for name, url in urls.items()])
+    checks.update(dict(results))
+    return checks
+
+
+@router.get("/network-sources")
+async def network_sources() -> dict[str, Any]:
+    timeout = httpx.Timeout(15.0, connect=6.0)
     client = get_shared_client()
     checks = await fetch_network_schedule_sources(client)
     return {

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+from app.signal import signal_request
 from fastapi import APIRouter, Query
 
 router = APIRouter()
@@ -44,7 +45,7 @@ async def market_events(
     url = f"https://api.the-odds-api.com/v4/sports/{sport}/odds/"
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=4.0)) as client:
-            response = await client.get(url, params={
+            response = await signal_request(client, "GET", url, params={
                 "apiKey": key, "regions": regions, "markets": markets, "oddsFormat": "american"
             })
         if response.status_code == 401:
@@ -76,7 +77,7 @@ async def current_weather(
     now = _utc()
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=4.0)) as client:
-            response = await client.get("https://api.open-meteo.com/v1/forecast", params={
+            response = await signal_request(client, "GET", "https://api.open-meteo.com/v1/forecast", params={
                 "latitude": latitude, "longitude": longitude,
                 "current": "temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,weather_code",
                 "timezone": "UTC"

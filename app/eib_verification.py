@@ -63,6 +63,7 @@ def _attestation_message(source: SourceObservation) -> bytes:
         "http_status": source.http_status,
         "payload_hash": source.payload_hash,
         "independence_group": source.independence_group or source.provider_id,
+        "claims": source.claims,
     }
     return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
@@ -105,8 +106,10 @@ def _source_check(source: SourceObservation, now: datetime, freshness: int) -> d
         "provider_identity_confirmed": identity,
         "attestation_valid": identity,
         "payload_hash_present": bool(source.payload_hash),
+        "claims_present": bool(source.claims),
+        "claims_fingerprint": hashlib.sha256(json.dumps(source.claims, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest() if source.claims else None,
         "independence_group": source.independence_group or source.provider_id,
-        "eligible_as_supporting_observation": https and fresh and endpoint_responded,
+        "eligible_as_supporting_observation": https and fresh and endpoint_responded and bool(source.claims),
     }
 
 
@@ -116,16 +119,21 @@ def assess_evidence(request: EvidenceAssessmentRequest, now: datetime | None = N
     checks = [_source_check(item, now, request.expected_freshness_seconds) for item in request.observations]
     eligible = [item for item in checks if item["eligible_as_supporting_observation"]]
     independent_groups = {item["independence_group"] for item in eligible}
+    claim_cohorts: dict[str, set[str]] = {}
+    for item in eligible:
+        claim_cohorts.setdefault(item["claims_fingerprint"], set()).add(item["independence_group"])
+    matching_fingerprint = max(claim_cohorts, key=lambda key: len(claim_cohorts[key]), default=None)
+    matching_groups = claim_cohorts.get(matching_fingerprint, set()) if matching_fingerprint else set()
     identified_groups = {
         item["independence_group"] for item in eligible
-        if item["provider_identity_confirmed"]
+        if item["provider_identity_confirmed"] and item["claims_fingerprint"] == matching_fingerprint
     }
-    conflicts = request.known_conflict
+    conflicts = request.known_conflict or len(claim_cohorts) > 1
     if conflicts:
         status = "CONFLICTING"
-    elif len(independent_groups) >= 2 and len(identified_groups) >= 2:
+    elif len(matching_groups) >= 2 and len(identified_groups) >= 2:
         status = "VERIFIED"
-    elif len(independent_groups) >= 2:
+    elif len(matching_groups) >= 2:
         status = "CORROBORATED"
     elif len(eligible) >= 1:
         status = "PROVISIONAL"
@@ -144,10 +152,10 @@ def assess_evidence(request: EvidenceAssessmentRequest, now: datetime | None = N
     gaps: list[str] = []
     if not request.observations:
         gaps.append("Discover candidate providers and obtain independently observable source records.")
-    if len(independent_groups) < 2:
-        gaps.append("Find at least one additional independent provider; mirrors and shared upstream feeds do not count as independent.")
+    if len(matching_groups) < 2:
+        gaps.append("Find an independent provider that corroborates the same normalized claim; endpoint health alone is not corroboration.")
     if len(identified_groups) < 2:
-        gaps.append("Confirm provider identity or authentication for two independent supporting providers.")
+        gaps.append("Confirm provider identity for two independent providers using valid server-side attestations.")
     if any(not item["fresh"] for item in checks):
         gaps.append("Refresh stale or invalidly timestamped observations.")
     if any(not item["https"] for item in checks):
@@ -165,7 +173,9 @@ def assess_evidence(request: EvidenceAssessmentRequest, now: datetime | None = N
         "observation_count": len(checks),
         "eligible_observation_count": len(eligible),
         "independent_provider_count": len(independent_groups),
+        "matching_claim_provider_count": len(matching_groups),
         "identity_confirmed_provider_count": len(identified_groups),
+        "distinct_claim_fingerprints": len(claim_cohorts),
         "conflict_detected": conflicts,
         "observations": checks,
         "verification_gaps": list(dict.fromkeys(gaps)),

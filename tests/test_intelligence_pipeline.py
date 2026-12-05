@@ -23,7 +23,6 @@ def test_unified_pipeline_never_invents_a_pick():
         "event_id": "test-event",
         "team_stats": {"points_per_game": 110.0},
         "opponent_stats": {"points_per_game": 105.0},
-        "odds_decimal": 1.9,
         "context": {}
     }
     response = client.post("/api/v1/intelligence/pipeline/analyze", json=payload)

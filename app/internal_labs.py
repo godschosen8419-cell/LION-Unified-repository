@@ -265,7 +265,6 @@ def get_blind_video_session(session_id: str) -> dict[str, Any]:
         "footage_source": item["footage_source"], "model_version": item["model_version"],
         "status": item["status"], "prediction": item["prediction"],
         "outcome_visible": False if item["outcome"] is None else "REVEALED_TO_EVALUATOR",
-        "evaluation": item["evaluation"],
     }
 
 

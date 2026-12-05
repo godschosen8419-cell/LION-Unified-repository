@@ -317,12 +317,21 @@ def create_pregame_session(payload: PregameSessionCreate) -> dict[str, Any]:
         raise HTTPException(status_code=403, detail="Target-game footage is prohibited in pregame prediction sessions")
     if not payload.outcome_blindness_confirmed:
         raise HTTPException(status_code=422, detail="Confirm that scores, results, recaps, postgame statistics, and outcome-revealing metadata are excluded")
-    forbidden_terms = ("final_score", "postgame", "box_score", "game_result", "winner", "play_by_play", "recap", "highlight")
+    forbidden_terms = ("target_game_final_score", "target_game_postgame", "target_game_box_score", "target_game_result", "target_game_winner", "target_game_recap", "target_game_highlight")
     for entry in payload.pregame_evidence_manifest:
         field_names = " ".join(entry.keys()).casefold()
         source_desc = " ".join(entry.values()).casefold()
         if any(term in field_names or term in source_desc for term in forbidden_terms):
-            raise HTTPException(status_code=422, detail="Pregame evidence manifest contains a result-bearing or prohibited source label")
+            raise HTTPException(status_code=422, detail="Target-game result-bearing material is prohibited; prior-game scouting evidence remains allowed")
+        available_at = entry.get("available_at")
+        if not available_at:
+            raise HTTPException(status_code=422, detail="Every evidence source must include its available_at timestamp")
+        try:
+            source_time = datetime.fromisoformat(available_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Evidence available_at must be an ISO-8601 timestamp") from exc
+        if source_time.tzinfo is None or source_time > cutoff:
+            raise HTTPException(status_code=422, detail="Every evidence source must have been available by the pregame decision cutoff")
     session_id = str(uuid4())
     item = {
         "session_id": session_id, **payload.model_dump(mode="json"),

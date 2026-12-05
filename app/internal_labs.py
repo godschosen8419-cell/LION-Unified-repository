@@ -367,6 +367,9 @@ def create_pregame_session(payload: PregameSessionCreate) -> dict[str, Any]:
         "target_game_footage_available_to_agents": False,
         "outcome_available_to_agents": False,
         "decision_cutoff_at": item["decision_cutoff_at"],
+        "snapshot_captured_at": item["snapshot_captured_at"],
+        "snapshot_sha256": item["snapshot_sha256"],
+        "model_version": item["model_version"],
         "policy": "Pregame snapshot only. Lock the pick before the evaluator receives the outcome.",
     }
 

@@ -16,6 +16,14 @@ ORDER_VERSION = "1.3"
 
 STANDING_ORDERS: list[dict[str, Any]] = [
     {
+        "command_id": "SEASONAL_TRAINING_AND_CONTINUOUS_IMPROVEMENT",
+        "priority": "CRITICAL",
+        "assigned_to": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER", "AIOE", "AIDRA", "EIB"],
+        "instruction": "Run a rigorous, repeatable season-based learning cycle. Before each preseason, train candidate sport- and league-specific models using only completed prior-season data and timestamp-valid historical features; establish and freeze a preseason baseline model version and evaluation plan. During the season, every agent must independently lock its eligible game pick, model version, timestamp, selected side, reasoning, evidence features, missing inputs and confidence basis before the result is known. After each game, reveal the verified result only after all required picks are locked, score every agent and model, and store the complete immutable record. Track how each agent selected its side and which features, matchup assessments and reasoning contributed; compare correct and incorrect picks to identify repeatable strengths, failure modes, bias, drift and missing variables. Candidate improvements must be tested offline on chronological training/validation data, including season-by-season and sport/league splits, against the frozen baseline and simple baselines. Never train on a game's result before its prediction is locked; never use future information; never tune against the final holdout. During a season, candidate changes may run in shadow evaluation only and must not silently alter live predictions. Promote an improvement only after independent verification, leakage/bias audits, adequate sample size, reproducible out-of-sample gains and EIB approval; version and log the model, data, code, parameters, metrics and approval. At season end, complete a full review, preserve the season's original predictions and model, then use the newly completed season as eligible training data for the next preseason cycle. Improvement is evidence-driven, not guaranteed; do not automatically change models because of a short winning or losing streak.",
+        "cycle": ["PRESEASON_TRAIN_AND_FREEZE", "IN_SEASON_LOCK_PICKS_AND_SCORE", "SHADOW_TEST_CANDIDATE_IMPROVEMENTS", "INDEPENDENT_AUDIT_AND_APPROVAL", "POSTSEASON_REVIEW", "NEXT_SEASON_RETRAIN"],
+        "report_when": ["preseason_baseline_frozen", "pick_locked", "game_scored", "agent_pattern_identified", "candidate_improvement_tested", "promotion_approved", "promotion_rejected", "postseason_review_complete", "insufficient_evidence"]
+    },
+    {
         "command_id": "STATISTICS_ONLY_NO_EXTERNAL_ODDS",
         "priority": "CRITICAL",
         "assigned_to": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],

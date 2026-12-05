@@ -12,9 +12,21 @@ from typing import Any
 from fastapi import APIRouter
 
 router = APIRouter(prefix="/api/v1/sports/agents", tags=["agent-command"])
-ORDER_VERSION = "1.3"
+ORDER_VERSION = "1.4"
 
 STANDING_ORDERS: list[dict[str, Any]] = [
+    {
+        "command_id": "99_PERCENT_PICK_ACCURACY_MASTERY_TARGET",
+        "priority": "CRITICAL",
+        "assigned_to": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER", "AIOE", "AIDRA", "EIB"],
+        "instruction": "Treat 99 percent verified directional-pick accuracy as a long-term mastery target, never as a promised result, fabricated metric or reason to stop learning. Continue the improvement cycle indefinitely; there is no automatic stop condition when the target is reached. For every eligible game, each prediction agent must submit one directional pick and lock it before outcome reveal. Record the pick, timestamp, sport, league, season, model version, evidence snapshot, rationale, confidence basis and any missing data. Do not force a pick when the event identity or minimum evidence is invalid; record a governed NO_FORECAST with exact reason and count it transparently in coverage. Score picks only against independently verified outcomes. Report numerator, denominator, accuracy percentage, confidence interval, coverage and results broken down by agent, sport, league, season and evidence tier; never hide losses or pool unlike tasks to inflate the score. Do not reward raw confidence, pick volume, user agreement or short streaks. Issue targeted coaching directives from recurring, statistically supported error patterns, such as matchup misreads, roster/injury omissions, stale inputs, situational blind spots or calibration errors. Test each directive on chronological validation data and a later untouched holdout; run candidate changes in shadow mode. Implement a change only after EIB and independent-verifier approval confirms reproducible out-of-sample improvement without leakage, bias or material regression. Preserve all old picks and model versions. If 99 percent is not achieved, continue measuring and improving; if it is achieved, keep testing on new seasons and independent samples rather than declaring permanent perfection.",
+        "mastery_target_accuracy": 0.99,
+        "target_is_guaranteed": False,
+        "stop_learning_when_target_reached": False,
+        "pick_policy": "ONE_LOCKED_DIRECTIONAL_PICK_PER_ELIGIBLE_GAME_PER_AGENT",
+        "cycle": ["LOCK_DIRECTIONAL_PICK", "VERIFY_OUTCOME", "SCORE_EACH_AGENT", "DIAGNOSE_REPEATED_ERRORS", "ISSUE_TARGETED_COACHING", "SHADOW_TEST_CHANGES", "EIB_APPROVE_OR_REJECT", "REPEAT"],
+        "report_when": ["pick_locked", "pick_scored", "accuracy_report_ready", "coaching_directive_issued", "candidate_change_shadow_tested", "promotion_approved", "promotion_rejected", "insufficient_evidence"]
+    },
     {
         "command_id": "SEASONAL_TRAINING_AND_CONTINUOUS_IMPROVEMENT",
         "priority": "CRITICAL",

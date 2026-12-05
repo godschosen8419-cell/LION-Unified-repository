@@ -258,3 +258,162 @@ def get_blind_video_session(session_id: str) -> dict[str, Any]:
         "outcome_visible": False if item["outcome"] is None else "REVEALED_TO_EVALUATOR",
         "evaluation": item["evaluation"],
     }
+
+
+# Pregame-only historical prediction protocol.
+# This is deliberately separate from video scouting: the target game's footage is
+# never supplied to prediction agents. Prior-game footage may be used only as
+# pregame scouting evidence when it was available before the target event.
+_PREGAME_SESSIONS: dict[str, dict[str, Any]] = {}
+
+
+class PregameSessionCreate(StrictModel):
+    event_id: str = Field(min_length=1, max_length=160)
+    sport: str = Field(min_length=2, max_length=60)
+    league: str = Field(min_length=2, max_length=60)
+    home_team: str = Field(min_length=1, max_length=120)
+    away_team: str = Field(min_length=1, max_length=120)
+    scheduled_start_at: datetime
+    snapshot_captured_at: datetime
+    decision_cutoff_at: datetime
+    # A manifest describes the exact pregame evidence available to the bot.
+    # Actual result-bearing fields are not accepted in this manifest.
+    pregame_evidence_manifest: list[dict[str, str]] = Field(min_length=1, max_length=500)
+    snapshot_sha256: str = Field(pattern=r"^[a-fA-F0-9]{64}$")
+    model_version: str = Field(min_length=1, max_length=80)
+    target_game_footage_exposed: bool = False
+    outcome_blindness_confirmed: bool
+
+
+class PregamePrediction(StrictModel):
+    selection: str = Field(min_length=1, max_length=300)
+    rationale: str = Field(min_length=10, max_length=5000)
+    probability: float = Field(ge=0, le=1)
+    model_version: str = Field(min_length=1, max_length=80)
+    decision_recorded_at: datetime
+    input_manifest_sha256: str = Field(pattern=r"^[a-fA-F0-9]{64}$")
+
+
+class PregameOutcomeReveal(StrictModel):
+    winning_side: str = Field(min_length=1, max_length=120)
+    final_home_score: float = Field(ge=0)
+    final_away_score: float = Field(ge=0)
+    outcome_source: str = Field(min_length=8, max_length=1000)
+    outcome_observed_at: datetime
+
+
+@router.post("/pregame/sessions")
+def create_pregame_session(payload: PregameSessionCreate) -> dict[str, Any]:
+    if payload.home_team.casefold() == payload.away_team.casefold():
+        raise HTTPException(status_code=422, detail="Home and away teams must be different")
+    start = payload.scheduled_start_at
+    snapshot = payload.snapshot_captured_at
+    cutoff = payload.decision_cutoff_at
+    if not (snapshot.tzinfo and cutoff.tzinfo and start.tzinfo):
+        raise HTTPException(status_code=422, detail="All event and snapshot timestamps must include a timezone")
+    if not snapshot <= cutoff < start:
+        raise HTTPException(status_code=422, detail="Evidence snapshot must be captured no later than the decision cutoff, and the cutoff must precede game start")
+    if payload.target_game_footage_exposed:
+        raise HTTPException(status_code=403, detail="Target-game footage is prohibited in pregame prediction sessions")
+    if not payload.outcome_blindness_confirmed:
+        raise HTTPException(status_code=422, detail="Confirm that scores, results, recaps, postgame statistics, and outcome-revealing metadata are excluded")
+    forbidden_terms = ("final_score", "postgame", "box_score", "game_result", "winner", "play_by_play", "recap", "highlight")
+    for entry in payload.pregame_evidence_manifest:
+        field_names = " ".join(entry.keys()).casefold()
+        source_desc = " ".join(entry.values()).casefold()
+        if any(term in field_names or term in source_desc for term in forbidden_terms):
+            raise HTTPException(status_code=422, detail="Pregame evidence manifest contains a result-bearing or prohibited source label")
+    session_id = str(uuid4())
+    item = {
+        "session_id": session_id, **payload.model_dump(mode="json"),
+        "status": "AWAITING_PREGAME_PREDICTION",
+        "prediction": None, "outcome": None, "evaluation": None,
+        "created_at": _now(), "target_game_footage_available_to_agents": False,
+        "outcome_available_to_agents_before_lock": False,
+    }
+    _PREGAME_SESSIONS[session_id] = item
+    return {
+        "session_id": session_id, "status": item["status"],
+        "target_game_footage_available_to_agents": False,
+        "outcome_available_to_agents": False,
+        "decision_cutoff_at": item["decision_cutoff_at"],
+        "policy": "Pregame snapshot only. Lock the pick before the evaluator receives the outcome.",
+    }
+
+
+@router.post("/pregame/sessions/{session_id}/prediction")
+def lock_pregame_prediction(session_id: str, payload: PregamePrediction) -> dict[str, Any]:
+    item = _PREGAME_SESSIONS.get(session_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Pregame session not found")
+    if item["prediction"] is not None:
+        raise HTTPException(status_code=409, detail="Prediction is immutable once locked")
+    if payload.model_version != item["model_version"]:
+        raise HTTPException(status_code=422, detail="Prediction model version does not match the session")
+    decision_at = payload.decision_recorded_at
+    cutoff = datetime.fromisoformat(item["decision_cutoff_at"])
+    start = datetime.fromisoformat(item["scheduled_start_at"])
+    if not (decision_at.tzinfo and cutoff.tzinfo and start.tzinfo):
+        raise HTTPException(status_code=422, detail="Prediction timestamps must include a timezone")
+    if not decision_at <= cutoff or not decision_at < start:
+        raise HTTPException(status_code=422, detail="Prediction must be timestamped at or before the pregame cutoff and before game start")
+    if payload.input_manifest_sha256 != item["snapshot_sha256"]:
+        raise HTTPException(status_code=422, detail="Prediction input hash does not match the approved pregame snapshot")
+    item["prediction"] = {
+        "prediction_id": str(uuid4()), **payload.model_dump(mode="json"),
+        "locked_at": _now(), "immutable": True,
+    }
+    item["status"] = "PREDICTION_LOCKED_AWAITING_EVALUATOR"
+    return {
+        "session_id": session_id, "status": item["status"],
+        "prediction": item["prediction"], "outcome_visible": False,
+    }
+
+
+@router.post("/pregame/sessions/{session_id}/reveal-outcome")
+def reveal_pregame_outcome(session_id: str, payload: PregameOutcomeReveal) -> dict[str, Any]:
+    item = _PREGAME_SESSIONS.get(session_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Pregame session not found")
+    if item["prediction"] is None:
+        raise HTTPException(status_code=409, detail="A locked pregame prediction is required before outcome reveal")
+    if item["outcome"] is not None:
+        raise HTTPException(status_code=409, detail="Outcome has already been revealed")
+    observed = payload.outcome_observed_at
+    start = datetime.fromisoformat(item["scheduled_start_at"])
+    if not observed.tzinfo or not start.tzinfo or observed < start:
+        raise HTTPException(status_code=422, detail="Outcome may only be revealed after the scheduled game start")
+    item["outcome"] = {**payload.model_dump(mode="json"), "revealed_at": _now()}
+    selected = item["prediction"]["selection"].casefold()
+    winner = payload.winning_side.casefold()
+    item["evaluation"] = {
+        "prediction_id": item["prediction"]["prediction_id"],
+        "correct": selected == winner,
+        "score_total": payload.final_home_score + payload.final_away_score,
+        "evaluated_at": _now(),
+        "evaluator_only": True,
+    }
+    item["status"] = "EVALUATED"
+    return {
+        "session_id": session_id, "status": item["status"],
+        "prediction": item["prediction"], "evaluation": item["evaluation"],
+        "outcome": item["outcome"],
+        "policy": "Outcome is evaluator-side data; do not feed it back into the locked prediction record.",
+    }
+
+
+@router.get("/pregame/sessions/{session_id}")
+def get_pregame_session(session_id: str) -> dict[str, Any]:
+    item = _PREGAME_SESSIONS.get(session_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Pregame session not found")
+    # This read endpoint is safe for prediction agents: it never returns outcome data.
+    return {
+        key: item[key] for key in (
+            "session_id", "event_id", "sport", "league", "home_team", "away_team",
+            "scheduled_start_at", "snapshot_captured_at", "decision_cutoff_at",
+            "pregame_evidence_manifest", "snapshot_sha256", "model_version",
+            "status", "prediction", "target_game_footage_available_to_agents",
+            "outcome_available_to_agents_before_lock",
+        )
+    }

@@ -21,6 +21,7 @@ from app.intelligence_pipeline import router as intelligence_pipeline_router
 from app.eib_verification import router as eib_verification_router
 from app.trade_monitor import router as trade_monitor_router, periodic_trade_monitor_loop
 from app.observer_ingestion import router as observer_ingestion_router
+from app.sportsapi_adapter import router as sportsapi_router
 from app.shilang import router as shilang_router
 from contextlib import asynccontextmanager
 import asyncio
@@ -129,4 +130,5 @@ app.include_router(intelligence_pipeline_router)
 app.include_router(eib_verification_router)
 app.include_router(trade_monitor_router)
 app.include_router(observer_ingestion_router)
+app.include_router(sportsapi_router)
 app.include_router(shilang_router)

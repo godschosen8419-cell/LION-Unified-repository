@@ -10,11 +10,11 @@ import json
 import os
 import re
 import sqlite3
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.signal import get_shared_client, signal_request
@@ -29,13 +29,13 @@ SPORTS: dict[str, dict[str, str | None]] = {
         "game_id_fields": "ScoreID,GameID",
     },
     "nba": {
-        "games": "https://api.sportsdata.io/v3/nba/scores/json/GamesByDate/{date}",
-        "boxscore": None,
+        "games": "https://api.sportsdata.io/v3/nba/scores/json/GamesByDateFinal/{date}",
+        "boxscore": "https://api.sportsdata.io/v3/nba/stats/json/BoxScoreFinal/{game_id}",
         "game_id_fields": "GameID",
     },
     "mlb": {
-        "games": "https://api.sportsdata.io/v3/mlb/scores/json/GamesByDate/{date}",
-        "boxscore": "https://api.sportsdata.io/v3/mlb/stats/json/BoxScore/{game_id}",
+        "games": "https://api.sportsdata.io/v3/mlb/scores/json/GamesByDateFinal/{date}",
+        "boxscore": "https://api.sportsdata.io/v3/mlb/stats/json/BoxScoreFinal/{game_id}",
         "game_id_fields": "GameID",
     },
     "nhl": {
@@ -106,7 +106,8 @@ def _scrub(value: Any) -> tuple[Any, int]:
     return value, 0
 
 def _event_id(row: dict[str, Any], sport: str) -> str | None:
-    candidates = ("ScoreID", "GameID", "GlobalGameID", "GameKey")
+    # NFL BoxScoreFinal is keyed by ScoreID; other feeds use GameID.
+    candidates = ("ScoreID", "GameID") if sport == "nfl" else ("GameID", "ScoreID")
     for key in candidates:
         value = row.get(key)
         if value is not None and str(value).strip():
@@ -251,4 +252,45 @@ def get_dataset(sport: str, authorization: str | None = Header(default=None)) ->
             for row in boxscores
         ],
         "odds_policy": "Betting fields are excluded.",
+    }
+
+ 
+@router.post("/ingest-range/{sport}")
+async def ingest_date_range(
+    sport: str,
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    include_boxscores: bool = True,
+    max_days: int = Query(default=14, ge=1, le=31),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Ingest a bounded historical date window sequentially to respect provider quotas."""
+    _guard(authorization)
+    if sport.lower() not in SPORTS:
+        raise HTTPException(422, "Supported sports are nfl, nba, mlb and nhl.")
+    if end_date < start_date:
+        raise HTTPException(422, "end_date must be on or after start_date.")
+    day_count = (end_date - start_date).days + 1
+    if day_count > max_days:
+        raise HTTPException(422, f"Range contains {day_count} days; maximum per request is {max_days}. Split the historical import into smaller windows.")
+    results = []
+    current = start_date
+    while current <= end_date:
+        result = await ingest_date(
+            sport.lower(), current.isoformat(),
+            IngestRequest(include_boxscores=include_boxscores, max_games=50),
+            authorization,
+        )
+        results.append(result)
+        current += timedelta(days=1)
+    return {
+        "provider": "SportsDataIO", "sport": sport.lower(),
+        "start_date": start_date.isoformat(), "end_date": end_date.isoformat(),
+        "days_processed": len(results),
+        "events_stored": sum(item["events_stored"] for item in results),
+        "boxscores_stored": sum(item["boxscores_stored"] for item in results),
+        "betting_fields_removed": sum(item["betting_fields_removed"] for item in results),
+        "daily_results": results,
+        "status": "RANGE_INGESTED",
+        "odds_policy": "Odds fields are recursively removed and never stored.",
     }

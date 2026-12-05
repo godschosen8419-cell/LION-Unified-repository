@@ -20,7 +20,7 @@ ENGINE_CATALOG: list[dict[str, Any]] = [
  {"engine_id":"GAME_STATE_ENGINE","purpose":"Score/clock/period/possession leverage, pace and tactical state changes.","needs":["verified score","clock/period","possession/state","event feed timestamps"]},
  {"engine_id":"ATHLETE_WORKLOAD_ENGINE","purpose":"Observable workload and fatigue-risk proxies, not medical diagnosis or certainty about subjective tiredness.","needs":["minutes played","time on court/field","substitution/rest intervals","recent workload","pace or movement trends when available"]},
  {"engine_id":"ENVIRONMENT_ENGINE","purpose":"Weather, surface, venue, altitude, travel and rest context.","needs":["venue","weather observation/forecast","surface","travel/rest schedule"]},
- {"engine_id":"MARKET_ENGINE","purpose":"Odds normalization, implied probability, vig, fair price and price-adjusted edge.","needs":["current odds","market type","bookmaker","timestamp","calibrated model probability"]},
+ {"engine_id":"MARKET_MOVEMENT_ENGINE","purpose":"Optional external line/market movement, movement velocity, source disagreement and benchmark comparison; LION forecasts independently.","needs":["timestamped like-for-like market observations when available","source identity and market unit","optional external probability benchmark"]},
  {"engine_id":"HUMAN_CONTEXT_ENGINE","purpose":"Situational reasoning about roles, pressure, decision patterns and observable behavior without mind-reading.","needs":["verified substitutions","coaching decisions","observable actions","game context","repeated evidence"]},
  {"engine_id":"ADVERSARIAL_REVIEW_ENGINE","purpose":"Challenge assumptions, find counter-evidence, data leakage, source conflicts and alternative explanations.","needs":["all engine inputs and outputs","source provenance","known limitations"]},
 ]
@@ -96,6 +96,7 @@ def analyze_engines(data: ComparativeAnalysisInput) -> dict[str, Any]:
  comparisons={k:{"team":data.team_stats[k],"opponent":data.opponent_stats[k],"difference":data.team_stats[k]-data.opponent_stats[k]} for k in team_keys}
  implied=(1/data.odds_decimal) if data.odds_decimal else None
  edge=(data.model_probability-implied) if data.model_probability is not None and implied is not None else None
+ market_context=data.context.get("market_movement_summary") if isinstance(data.context, dict) else None
  workload=[_workload_assessment(p) for p in data.player_workloads]
  engines=[
   {"engine_id":"STATISTICAL_ENGINE","status":"PARTIAL" if comparisons else "BLOCKED_MISSING_INPUTS","findings":{"matched_stat_comparisons":comparisons},"missing":["sport-specific denominators and opponent-adjusted baselines are needed for fair comparisons"]},
@@ -104,14 +105,14 @@ def analyze_engines(data: ComparativeAnalysisInput) -> dict[str, Any]:
   {"engine_id":"GAME_STATE_ENGINE","status":"PARTIAL" if data.score_for is not None and data.score_against is not None else "BLOCKED_MISSING_INPUTS","findings":{"score_for":data.score_for,"score_against":data.score_against,"period":data.period,"clock":data.clock},"missing":["verified clock/possession and event state where absent"]},
   {"engine_id":"ATHLETE_WORKLOAD_ENGINE","status":"PARTIAL" if workload else "BLOCKED_MISSING_INPUTS","findings":{"players":workload},"missing":[] if workload else ["player workload/substitution/tracking observations"]},
   {"engine_id":"ENVIRONMENT_ENGINE","status":"CONTEXT_ONLY" if any(k in data.context for k in ["weather","venue","surface","travel","altitude"]) else "BLOCKED_MISSING_INPUTS","findings":{k:data.context[k] for k in ["weather","venue","surface","travel","altitude"] if k in data.context},"missing":["verified weather, venue, surface and travel data"]},
-  {"engine_id":"MARKET_ENGINE","status":"PARTIAL" if implied is not None else "BLOCKED_MISSING_INPUTS","findings":{"decimal_odds":data.odds_decimal,"raw_implied_probability":implied,"model_probability":data.model_probability,"raw_edge":edge},"missing":["vig removal requires both sides/prices; calibration and market timestamp must be verified"]},
+  {"engine_id":"MARKET_MOVEMENT_ENGINE","status":"OPTIONAL_BENCHMARK_AVAILABLE" if market_context or implied is not None else "OPTIONAL_BENCHMARK_NOT_SUPPLIED","findings":{"market_movement_summary":market_context,"optional_reference_price_supplied":data.odds_decimal is not None,"optional_reference_implied_probability":implied,"independent_model_probability":data.model_probability,"optional_comparison_edge":edge},"missing":[] if market_context or implied is not None else ["No external market benchmark supplied; independent LION analysis continues normally"]},
   {"engine_id":"HUMAN_CONTEXT_ENGINE","status":"CONTEXT_ONLY" if data.context else "BLOCKED_MISSING_INPUTS","findings":{"observable_context":data.context},"missing":["repeated, sourced behavioral/tactical observations; internal mental state cannot be inferred"]},
   {"engine_id":"ADVERSARIAL_REVIEW_ENGINE","status":"REVIEW_REQUIRED","findings":{"input_completeness":"Only supplied fields were assessed.","warnings":["No independent sources were queried by this analysis call.","Engine agreement is not proof of correctness.","Missing data was not imputed."]},"missing":["independent provider cross-check and historical backtest"]},
  ]
  return {
   "event_id":data.event_id,"sport":data.sport,"analysis_timestamp":now,"source_observed_at":data.observed_at,
   "engine_count":len(engines),"engines":engines,
-  "comparison_summary":{"matched_statistics":len(comparisons),"workload_profiles":len(workload),"raw_market_edge":edge},
+  "comparison_summary":{"matched_statistics":len(comparisons),"workload_profiles":len(workload),"optional_market_comparison_edge":edge,"market_benchmark_required":False},
   "overall_verdict":"NO_VERIFIED_PICK_IN_THIS_ANALYSIS",
   "reason":"This endpoint compares analytical lenses using only supplied inputs. It does not yet fetch source feeds, run trained sport-specific models or independently validate a betting edge.",
  }
@@ -136,7 +137,7 @@ PERSPECTIVE_LENSES = [
  {"lens":"MATCHUP_AND_TACTICAL","question":"How do styles, roles, lineups and tactical choices interact?","checks":["role fit","scheme interaction","substitution options","coach adjustments"]},
  {"lens":"WORKLOAD_AND_HUMAN","question":"What observable workload, rest and performance signals exist, and what other explanations fit them?","checks":["minutes and exposure","rest and travel","pace/tracking change","role and game-state effects","no mind-reading"]},
  {"lens":"GAME_STATE","question":"How do score, clock, possession and incentives change the likely next events?","checks":["score/time leverage","pace changes","foul/penalty state","late-game tactics"]},
- {"lens":"MARKET_AND_PRICE","question":"Does the offered price compensate for the actual uncertainty, after accounting for bookmaker margin?","checks":["implied probability","vig","line movement","price availability","market-specific calibration"]},
+ {"lens":"MARKET_MOVEMENT","question":"What is changing in external market lines or reference prices, how quickly, and where does that differ from LION’s independent assessment?","checks":["timestamped line movement","movement velocity","source disagreement","optional price/implied-probability comparison","market reaction versus independently verified game information"]},
  {"lens":"COUNTERFACTUAL","question":"What would need to be different for the opposite outcome to become more likely?","checks":["key assumptions","sensitivity to inputs","injury/lineup changes","thresholds that reverse the conclusion"]},
  {"lens":"DATA_QUALITY","question":"Could source errors, stale observations, measurement differences or missing data explain this conclusion?","checks":["source independence","timestamp freshness","identity matching","missingness","measurement reliability"]},
 ]

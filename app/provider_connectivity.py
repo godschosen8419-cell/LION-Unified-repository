@@ -59,13 +59,6 @@ PROVIDERS: list[dict[str, Any]] = [
         "docs_url": "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
     },
     {
-        "id": "the_odds_api", "name": "The Odds API", "category": "sports_odds",
-        "base_url": "https://api.the-odds-api.com/v4",
-        "auth": "API key query parameter", "credential_env": "ODDS_API_KEY",
-        "free_access": "Limited free quota; sport and market coverage depend on plan",
-        "docs_url": "https://the-odds-api.com/liveapi/guides/v4/",
-    },
-    {
         "id": "sportsdataio", "name": "SportsDataIO", "category": "sports_data",
         "base_url": "https://api.sportsdata.io/v3",
         "auth": "Ocp-Apim-Subscription-Key header", "credential_env": "SPORTS_DATA_API_KEY",
@@ -144,8 +137,6 @@ async def _check(client: httpx.AsyncClient, provider: dict[str, Any]) -> dict[st
         headers["User-Agent"] = "LION-BERGAN/1.0 (provider-connectivity)"
     elif provider["id"] == "met_norway":
         headers["User-Agent"] = "LION-BERGAN/1.0 contact=ops@lion.local"
-    elif provider["id"] == "the_odds_api":
-        params["apiKey"] = key
     elif provider["id"] == "sportsdataio":
         headers["Ocp-Apim-Subscription-Key"] = key
         url = "https://api.sportsdata.io/v3/nfl/scores/json/AreAnyGamesInProgress"

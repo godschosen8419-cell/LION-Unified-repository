@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-LION-OWNER-KEY": "test-owner-access-key-32-chars-minimum"})
 
 def test_unified_pipeline_graph_exposes_agent_nodes():
     response = client.get("/api/v1/intelligence/pipeline/graph")

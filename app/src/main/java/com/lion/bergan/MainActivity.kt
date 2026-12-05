@@ -2,6 +2,8 @@ package com.lion.bergan
 
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -14,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -132,9 +135,9 @@ private fun LionSportsScreen(speak:(String)->Unit) {
     )) {
         Scaffold(containerColor = Ink, bottomBar = {
             NavigationBar(containerColor = Panel) {
-                listOf("BOARD", "PICKS", "SLIP").forEach { tab ->
+                listOf("BOARD", "PICKS", "SLIP", "LAB").forEach { tab ->
                     NavigationBarItem(selected = page == tab, onClick = { page = tab },
-                        icon = { Text(when(tab) { "BOARD" -> "▦"; "PICKS" -> "◎"; else -> "▤" }) },
+                        icon = { Text(when(tab) { "BOARD" -> "▦"; "PICKS" -> "◎"; "SLIP" -> "▤"; else -> "◈" }) },
                         label = { Text(tab) })
                 }
             }
@@ -235,7 +238,7 @@ private fun LionSportsScreen(speak:(String)->Unit) {
                         }
                     }
                     item { Button(onClick = { page = "SLIP" }) { Text("Open my pick slip") } }
-                } else {
+                } else if (page == "SLIP") {
                     item {
                         Text("MY PICK SLIP", style = MaterialTheme.typography.titleLarge)
                         Text("${selected.size} selected sides • $market", color = Muted)
@@ -275,9 +278,82 @@ private fun LionSportsScreen(speak:(String)->Unit) {
                             }
                         }
                     }
+                } else {
+                    item { PregameLabEmbed() }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PregameLabEmbed() {
+    var ownerKey by remember { mutableStateOf("") }
+    var webView by remember { mutableStateOf<WebView?>(null) }
+    var message by remember { mutableStateOf("Enter your private BERGAN owner key to open the blind-prediction workspace.") }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("PREGAME BLIND INTELLIGENCE LAB", color = Accent, style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Historical picks are made from a pregame-only evidence snapshot. The evaluator reveals outcomes only after a pick is locked.",
+            color = Muted,
+            style = MaterialTheme.typography.bodySmall
+        )
+        OutlinedTextField(
+            value = ownerKey,
+            onValueChange = { ownerKey = it },
+            label = { Text("Private BERGAN owner key") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(
+            onClick = {
+                val keyForSession = ownerKey.trim()
+                if (keyForSession.isBlank()) {
+                    message = "Enter the owner key first."
+                } else {
+                    message = "Opening the private lab…"
+                    webView?.let { view ->
+                        view.settings.javaScriptEnabled = true
+                        view.settings.domStorageEnabled = true
+                        view.webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView, url: String) {
+                                val quoted = JSONObject.quote(keyForSession)
+                                val script = "document.getElementById('api').value=window.location.origin;" +
+                                    "document.getElementById('key').value=$quoted;" +
+                                    "sessionStorage.setItem('lion_api',window.location.origin);" +
+                                    "sessionStorage.setItem('lion_key',$quoted);" +
+                                    "document.getElementById('connect').click();"
+                                view.evaluateJavascript(script, null)
+                                message = "Private lab loaded. Your key is held in this WebView session."
+                            }
+                        }
+                        view.loadUrl(
+                            LionSignalEngine.BASE_URL + "/api/v1/internal-labs/ui",
+                            mapOf("X-LION-OWNER-KEY" to keyForSession)
+                        )
+                        ownerKey = ""
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Open private lab") }
+        Text(message, color = Muted, style = MaterialTheme.typography.bodySmall)
+        AndroidView(
+            factory = { context ->
+                WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    webView = this
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(900.dp)
+        )
     }
 }
 

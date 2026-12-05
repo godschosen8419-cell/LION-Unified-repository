@@ -59,7 +59,7 @@ PROVIDERS: list[dict[str, Any]] = [
         "docs_url": "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
     },
     {
-        "id": "the_odds_api", "name": "The Odds API", "category": "sports_odds",
+        "id": "the_odds_api", "name": "The Odds API", "category": "optional_market_benchmark", "required_for_prediction": False,
         "base_url": "https://api.the-odds-api.com/v4",
         "auth": "API key query parameter", "credential_env": "ODDS_API_KEY",
         "free_access": "Limited free quota; sport and market coverage depend on plan",
@@ -135,7 +135,8 @@ async def _check(client: httpx.AsyncClient, provider: dict[str, Any]) -> dict[st
         "auth_method": provider["auth"],
     }
     if env_name and not key:
-        return {**base, "status": "MISSING_CREDENTIALS", "reachable": None,
+        optional_status = "OPTIONAL_NOT_CONFIGURED" if provider["id"] == "the_odds_api" else "MISSING_CREDENTIALS"
+        return {**base, "status": optional_status, "reachable": None,
                 "authenticated": False, "http_status": None, "latency_ms": None}
     url = provider["probe_url"]
     headers: dict[str, str] = {}

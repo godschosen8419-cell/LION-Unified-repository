@@ -8,7 +8,7 @@ import java.util.concurrent.ThreadLocalRandom
 
 /** Shared Android transport with retry/backoff and BERGAN connection diagnostics. */
 object LionSignalEngine {
-    private const val BASE_URL = "https://lion-bergan-integration.onrender.com"
+    const val BASE_URL = "https://lion-bergan-integration.onrender.com"
     private const val MAX_ATTEMPTS = 3
     private val retryableStatuses = setOf(408, 425, 429, 500, 502, 503, 504)
 

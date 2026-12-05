@@ -3,7 +3,7 @@ import httpx
 from fastapi.testclient import TestClient
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-LION-OWNER-KEY": "test-owner-access-key-32-chars-minimum"})
 
 def test_signal_endpoint_reports_independent_paths(monkeypatch):
     import app.main as main

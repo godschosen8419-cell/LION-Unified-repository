@@ -58,7 +58,6 @@ def _utc() -> str:
 
 def _provider_readiness() -> dict[str, Any]:
     return {
-        "the_odds_api": bool(os.getenv("ODDS_API_KEY", "").strip()),
         "sportsdataio": bool(os.getenv("SPORTS_DATA_API_KEY", "").strip()),
         "weatherapi": bool(os.getenv("WEATHER_API_KEY", "").strip()),
         "open_meteo": True,
@@ -100,13 +99,11 @@ def _optimization_findings(payload: ComparativeAnalysisInput, analysis: dict[str
     if not evidence["complete"]:
         actions.append("Attach source_name, source_url and timezone-aware source_observed_at to every observation.")
     if not evidence["fresh_within_180_seconds"]:
-        actions.append("Refresh live score, clock, lineup and odds observations before analysis.")
+        actions.append("Refresh live score, clock, lineup and other game observations before analysis.")
     if not payload.team_stats or not payload.opponent_stats:
         actions.append("Supply opponent-comparable team statistics with sport-appropriate denominators.")
-    if payload.odds_decimal is None:
-        actions.append("Connect a timestamped bookmaker price before evaluating market value.")
-    elif payload.model_probability is None:
-        actions.append("Do not calculate an edge until a validated probability model supplies its estimate.")
+    if payload.odds_decimal is not None and payload.model_probability is None:
+        actions.append("An optional market price was supplied, but no validated LION probability is available for comparison; do not infer an edge.")
     if not payload.player_workloads:
         actions.append("Add verified minutes, substitutions and workload observations where relevant.")
     if not payload.context.get("venue") or not payload.context.get("weather"):
@@ -182,9 +179,7 @@ def _governance(payload: ComparativeAnalysisInput, evidence: dict[str, Any]) -> 
         "probability_present": payload.model_probability is not None,
         "probability_source_present": bool(context.get("model_probability_source")),
         "model_calibration_attested": context.get("model_calibration_status") == "CALIBRATED",
-        "market_price_present": payload.odds_decimal is not None,
-        "market_timestamp_present": bool(context.get("market_timestamp")),
-        "opposing_market_prices_for_vig": bool(context.get("opposing_market_prices")),
+        "optional_market_benchmark_present": bool(context.get("market_movement_summary")) or payload.odds_decimal is not None,
     }
     restricted_analysis_allowed = tier in {"VERIFIED", "CORROBORATED", "PROVISIONAL"}
     return {

@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from app.eib_verification import EvidenceAssessmentRequest, SourceObservation, assess_evidence, sign_source_observation
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-LION-OWNER-KEY": "test-owner-access-key-32-chars-minimum"})
 
 
 def observation(provider: str, *, identity: bool = True, host: str | None = None):

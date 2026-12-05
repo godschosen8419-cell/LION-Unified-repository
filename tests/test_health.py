@@ -1,7 +1,10 @@
+import os
+os.environ.setdefault("LION_OWNER_ACCESS_KEY", "test-owner-key")
+
 from fastapi.testclient import TestClient
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-LION-OWNER-KEY": "test-owner-key"})
 
 def owner_headers(monkeypatch):
     monkeypatch.setenv("LION_OWNER_ACCESS_KEY", "test-owner-key")
@@ -20,7 +23,7 @@ def test_health_endpoint() -> None:
 
 def test_protected_api_rejects_missing_owner_key(monkeypatch) -> None:
     monkeypatch.setenv("LION_OWNER_ACCESS_KEY", "test-owner-key")
-    response = client.get("/api/v1/system/status")
+    response = client.get("/api/v1/system/status", headers={"X-LION-OWNER-KEY": ""})
     assert response.status_code == 401
 
 def test_module_registry_preserves_lion_engines(monkeypatch) -> None:

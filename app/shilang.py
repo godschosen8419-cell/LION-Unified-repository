@@ -84,7 +84,7 @@ def validate_message(message: AgentEnvelope) -> dict[str, Any]:
     digest = _canonical_hash(message.payload)
     supplied = message.payload_sha256
     return {
-        "status": "VALID" if supplied in (None, digest) else "PAYLOAD_HASH_MISMATCH",
+        "status": "VALID" if supplied == digest else ("PAYLOAD_HASH_REQUIRED" if supplied is None else "PAYLOAD_HASH_MISMATCH"),
         "protocol": message.protocol,
         "protocol_version": message.protocol_version,
         "message_id": message.message_id,

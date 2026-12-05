@@ -59,3 +59,23 @@ def test_unified_pipeline_allows_restricted_analysis_for_provisional_source():
     assert body["governance"]["restricted_analysis_allowed"] is True
     assert body["governance"]["recommendation_authorized"] is False
     assert body["status"] == "RESTRICTED_ANALYSIS_AVAILABLE_RELEASE_BLOCKED"
+
+
+
+def test_pipeline_emits_shilang_v11_integrity_envelopes():
+    payload = {
+        "sport": "basketball",
+        "event_id": "shilang-envelope-test",
+        "team_stats": {"points_per_game": 110.0},
+        "opponent_stats": {"points_per_game": 105.0},
+        "context": {}
+    }
+    response = client.post("/api/v1/intelligence/pipeline/analyze", json=payload)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["agent_messages"]
+    for message in body["agent_messages"]:
+        assert message["protocol_version"] == "1.1.0"
+        assert message["correlation_id"] == body["trace_id"]
+        assert message["message_type"] == "FINDING"
+        assert len(message["payload_sha256"]) == 64

@@ -78,7 +78,7 @@ def _event(event: dict[str, Any], league: str, sport: str, fetched_at: str) -> d
         "clock": comp_status.get("displayClock"),
         "source": "ESPN public scoreboard",
         "source_url": f"{ESPN}/{sport}/{league}/scoreboard",
-        "source_observed_at": event.get("date"),
+        "source_observed_at": fetched_at,
         "retrieved_at": fetched_at,
         "payload_sha256": None,
     }

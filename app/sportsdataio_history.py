@@ -56,7 +56,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 def _db() -> sqlite3.Connection:
-    path = os.getenv("LION_SPORTS_HISTORY_DB", "/var/data/lion_sports_history.sqlite3")
+    path = os.getenv("LION_SPORTS_HISTORY_DB", "./data/lion_sports_history.sqlite3")
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
@@ -293,4 +293,43 @@ async def ingest_date_range(
         "daily_results": results,
         "status": "RANGE_INGESTED",
         "odds_policy": "Odds fields are recursively removed and never stored.",
+    }
+
+ 
+@router.get("/training-feed/{sport}")
+def training_feed(
+    sport: str,
+    limit: int = Query(default=500, ge=1, le=5000),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Read odds-scrubbed historical records for authorized LION training workers."""
+    _guard(authorization)
+    sport = sport.lower()
+    if sport not in SPORTS:
+        raise HTTPException(422, "Supported sports are nfl, nba, mlb and nhl.")
+    with _db() as con:
+        rows = con.execute(
+            "SELECT e.event_id,e.event_date,e.retrieved_at,e.payload_json,b.payload_json AS boxscore_json "
+            "FROM historical_events e LEFT JOIN historical_boxscores b "
+            "ON e.sport=b.sport AND e.event_id=b.event_id "
+            "WHERE e.sport=? ORDER BY e.event_date DESC,e.event_id LIMIT ?",
+            (sport, limit),
+        ).fetchall()
+    records = []
+    for row in rows:
+        event_data = json.loads(row["payload_json"])
+        boxscore_data = json.loads(row["boxscore_json"]) if row["boxscore_json"] else None
+        clean_event, event_removed = _scrub(event_data)
+        clean_box, box_removed = _scrub(boxscore_data)
+        records.append({
+            "event_id": row["event_id"], "event_date": row["event_date"],
+            "retrieved_at": row["retrieved_at"], "game_record": clean_event,
+            "boxscore": clean_box, "betting_fields_removed_on_read": event_removed + box_removed,
+            "pregame_blindness_warning": "Final game and boxscore outcomes are labels only; do not expose them to agents before their historical prediction is locked."
+        })
+    return {
+        "provider": "SportsDataIO", "sport": sport, "record_count": len(records),
+        "records": records, "feed_role": "AUTHORIZED_HISTORICAL_TRAINING_INPUT",
+        "odds_policy": "No bookmaker odds, betting markets or price fields are included.",
+        "temporal_integrity": "Use only features available before each game's prediction cutoff; keep final scores and boxscores in the adjudication/label stage until picks are locked."
     }

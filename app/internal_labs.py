@@ -8,13 +8,22 @@ video adapter. State is in-memory until the durable LION repository is wired.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter(prefix="/api/v1/internal-labs", tags=["private-internal-labs"])
+
+
+@router.get("/ui", response_class=HTMLResponse, include_in_schema=False)
+def pregame_lab_ui() -> HTMLResponse:
+    """Serve the owner-only browser workspace; BERGAN middleware protects this route."""
+    page = Path(__file__).parent / "templates" / "pregame_lab.html"
+    return HTMLResponse(page.read_text(encoding="utf-8"))
 
 _RESEARCH: dict[str, dict[str, Any]] = {}
 _DIRECTIVES: dict[str, dict[str, Any]] = {}
@@ -300,6 +309,18 @@ class PregameOutcomeReveal(StrictModel):
     final_away_score: float = Field(ge=0)
     outcome_source: str = Field(min_length=8, max_length=1000)
     outcome_observed_at: datetime
+
+
+@router.get("/pregame/sessions")
+def list_pregame_sessions(limit: int = 100) -> dict[str, Any]:
+    if not 1 <= limit <= 500:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
+    sessions = sorted(_PREGAME_SESSIONS.values(), key=lambda x: x["created_at"], reverse=True)[:limit]
+    return {"sessions": [{
+        "session_id": x["session_id"], "event_id": x["event_id"], "sport": x["sport"],
+        "league": x["league"], "home_team": x["home_team"], "away_team": x["away_team"],
+        "scheduled_start_at": x["scheduled_start_at"], "status": x["status"],
+    } for x in sessions], "count": len(sessions), "outcomes_exposed": False}
 
 
 @router.post("/pregame/sessions")

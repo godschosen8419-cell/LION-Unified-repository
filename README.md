@@ -41,7 +41,7 @@ Interactive API docs: `/docs`.
 - Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 - Health check: `/health`
 
-Set provider credentials only in Render environment secrets when integrations are ready: `ODDS_API_KEY`, `SPORTS_DATA_API_KEY`, `WEATHER_API_KEY`. Never commit secrets or place them in the Android app.
+Set required provider credentials only in Render environment secrets when integrations are ready: `SPORTS_DATA_API_KEY`, `WEATHER_API_KEY`. Never commit secrets or place them in the Android app. `ODDS_API_KEY` is not required; an odds/price feed may be connected only as an optional external benchmark for mathematical comparison.
 
 ## Status
 This is an initial backend foundation, not a completed production integration. Provider adapters, authentication, persistence, and the internal engine implementations remain integration work.
@@ -69,3 +69,22 @@ website features. All routes inherit the global `X-LION-OWNER-KEY` middleware.
 - Video rights must expressly permit the intended AI/ML processing. The API does not bypass subscriptions, licensing, or provider access controls.
 - These routes currently use temporary in-memory storage. Restarting the service clears these records; durable database persistence and a licensed video ingestion/computer-vision adapter are still required.
 - No autonomous model retraining, code mutation, or deployment occurs. Proposed directives require testing and owner approval, followed by a separate controlled release.
+
+
+## Independent market intelligence (movement-first)
+
+LION does **not** require sportsbook odds, an odds subscription, or an odds API key
+to generate its own sports analysis. The prediction system is built from verified
+sports data, historical performance, player/team statistics, tactical matchups,
+game state, environment and calibrated internal models.
+
+Market intelligence is a separate, optional comparison layer:
+- `GET /api/v1/market-intelligence/policy` — describes the movement-first policy.
+- `POST /api/v1/market-intelligence/analyze` — analyzes timestamped market line/value observations, movement speed, and cross-source disagreement.
+- `POST /api/v1/sports/engines/compare` — can accept an optional reference price for a mathematical comparison; it is not a required input.
+- Optional benchmark comparison is never allowed to overwrite LION's independent forecast.
+- A spread/total/prop-line move is not converted into a probability unless a separately validated conversion model is supplied.
+- The Odds API is marked as an optional benchmark provider, not a required prediction dependency.
+
+The key research question is: **Where does LION's independently derived assessment differ
+from the market's movement, and is that difference supported by stronger evidence?**

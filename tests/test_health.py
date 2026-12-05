@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-LION-OWNER-KEY": "test-owner-access-key-32-chars-minimum"})
 
 def test_root_endpoint() -> None:
     response = client.get("/")

@@ -1,9 +1,12 @@
+import os
+os.environ.setdefault("LION_OWNER_ACCESS_KEY", "test-owner-key")
+
 import asyncio
 import httpx
 from fastapi.testclient import TestClient
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-LION-OWNER-KEY": "test-owner-key"})
 
 def test_signal_endpoint_reports_independent_paths(monkeypatch):
     import app.main as main

@@ -1,7 +1,10 @@
+import os
+os.environ.setdefault("LION_OWNER_ACCESS_KEY", "test-owner-key")
+
 from fastapi.testclient import TestClient
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-LION-OWNER-KEY": "test-owner-key"})
 
 def test_unified_pipeline_graph_exposes_agent_nodes():
     response = client.get("/api/v1/intelligence/pipeline/graph")

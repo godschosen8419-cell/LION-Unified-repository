@@ -40,7 +40,7 @@ def test_pregame_prediction_is_locked_before_outcome_reveal():
             rationale="Pregame efficiency and matchup metrics favor Home.",
             probability=0.64,
             model_version="test-model-1",
-            decision_recorded_at=datetime.fromisoformat("2025-09-07T19:56:00+00:00"),
+            decision_recorded_at=datetime.fromisoformat("2025-09-07T19:54:00+00:00"),
             input_manifest_sha256="a" * 64,
         ),
     )
@@ -59,7 +59,7 @@ def test_pregame_prediction_is_locked_before_outcome_reveal():
                 rationale="Attempt to overwrite locked pick.",
                 probability=0.5,
                 model_version="test-model-1",
-                decision_recorded_at=datetime.fromisoformat("2025-09-07T19:56:00+00:00"),
+                decision_recorded_at=datetime.fromisoformat("2025-09-07T19:54:00+00:00"),
                 input_manifest_sha256="a" * 64,
             ),
         )

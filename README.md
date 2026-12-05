@@ -113,3 +113,10 @@ actual bot orchestration, and licensed video/data ingestion are still required.
 The UI records bot predictions; it does not itself run the bots or watch footage.
 For historical backtests, the recorded decision time is a simulated pregame
 timestamp and must fall after the evidence snapshot and no later than the cutoff.
+
+
+The native Android client also has a **LAB** navigation entry that opens the same
+private BERGAN-hosted Pregame Intelligence Lab inside a WebView. The owner key is
+entered in the app session and passed to the protected page; it is not hardcoded
+into the APK. The WebView workspace and browser workspace use the same API and
+session records. Android build verification for this branch is still pending.

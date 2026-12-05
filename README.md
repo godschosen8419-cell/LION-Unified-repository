@@ -88,3 +88,28 @@ Market intelligence is a separate, optional comparison layer:
 
 The key research question is: **Where does LION's independently derived assessment differ
 from the market's movement, and is that difference supported by stronger evidence?**
+
+
+## Private Pregame Intelligence Lab website
+
+BERGAN serves the owner-only browser workspace at `/api/v1/internal-labs/ui`.
+It uses the same `X-LION-OWNER-KEY` access gate as the private APIs; it is not
+a public registration or subscription site.
+
+The workspace supports:
+- Create and list historical pregame sessions.
+- Record the scheduled start, evidence snapshot time, decision cutoff, source
+  availability timestamps, snapshot SHA-256, and model version.
+- Lock an immutable bot selection, probability, rationale, model version, and
+  snapshot hash.
+- Reveal and grade the outcome only after the prediction is locked.
+- Inspect a prediction-facing session view that does not return the raw outcome.
+
+Important implementation boundary: the current session store is in-memory and
+is cleared on service restart. Snapshot hashes and evidence manifests are
+submitted by the caller; production-grade trusted snapshot construction,
+append-only durable persistence, independently authorized evaluator roles,
+actual bot orchestration, and licensed video/data ingestion are still required.
+The UI records bot predictions; it does not itself run the bots or watch footage.
+For historical backtests, the recorded decision time is a simulated pregame
+timestamp and must fall after the evidence snapshot and no later than the cutoff.

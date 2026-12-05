@@ -100,7 +100,6 @@ def system_status() -> dict:
         "gateway":"BERGAN",
         "environment":current.environment,
         "integrations":{
-            "odds_api_configured":bool(current.odds_api_key),
             "sports_data_api_configured":bool(current.sports_data_api_key),
             "weather_api_configured":bool(current.weather_api_key),
             "openai_api_configured":bool(current.openai_api_key),

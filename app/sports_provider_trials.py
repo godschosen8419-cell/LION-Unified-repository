@@ -1,4 +1,4 @@
-"""Parallel trial-key verification for LION's three sports-data providers.
+"""Parallel trial-key verification for LION's approved sports-statistics providers.
 
 Keys are read only from BERGAN environment variables. This module never
 returns secrets or treats missing credentials as a successful connection.
@@ -68,9 +68,6 @@ async def _probe(
             "latency_ms": round((time.monotonic() - started) * 1000, 2),
             "checked_at": _utc(),
         }
-        if provider_id == "the_odds_api":
-            result["requests_remaining"] = response.headers.get("x-requests-remaining")
-            result["requests_used"] = response.headers.get("x-requests-used")
         return result
     except httpx.TimeoutException:
         return {
@@ -111,15 +108,6 @@ def sports_provider_catalog() -> dict[str, Any]:
             "docs": "https://sportsdata.io/developers/apis",
             "credential_configured": bool(os.getenv("SPORTS_DATA_API_KEY", "").strip()),
         },
-        {
-            "id": "the_odds_api",
-            "name": "The Odds API",
-            "credential_env": "ODDS_API_KEY",
-            "auth": "apiKey query parameter",
-            "trial": "Free tier: 500 credits/month; historical odds require paid usage",
-            "docs": "https://the-odds-api.com/liveapi/guides/v4/",
-            "credential_configured": bool(os.getenv("ODDS_API_KEY", "").strip()),
-        },
     ]
     return {
         "gateway": "BERGAN",
@@ -133,10 +121,9 @@ def sports_provider_catalog() -> dict[str, Any]:
 
 @router.get("/verify")
 async def verify_sports_providers() -> dict[str, Any]:
-    """Verify all three provider credentials concurrently using low-cost endpoints."""
+    """Verify approved sports-statistics provider credentials only."""
     sportradar_key = os.getenv("SPORTRADAR_API_KEY", "").strip()
     sportsdata_key = os.getenv("SPORTS_DATA_API_KEY", "").strip()
-    odds_key = os.getenv("ODDS_API_KEY", "").strip()
     client = get_shared_client()
 
     checks = await asyncio.gather(
@@ -152,17 +139,11 @@ async def verify_sports_providers() -> dict[str, Any]:
             headers={"Ocp-Apim-Subscription-Key": sportsdata_key},
             configured=bool(sportsdata_key),
         ),
-        _probe(
-            client, "the_odds_api",
-            "https://api.the-odds-api.com/v4/sports/",
-            params={"apiKey": odds_key},
-            configured=bool(odds_key),
-        ),
     )
     authenticated = sum(1 for item in checks if item["status"] == "AUTHENTICATED")
     return {
         "gateway": "BERGAN",
-        "status": "ALL_AUTHENTICATED" if authenticated == 3 else (
+        "status": "ALL_AUTHENTICATED" if authenticated == len(checks) and checks else (
             "PARTIALLY_AUTHENTICATED" if authenticated else "AWAITING_CREDENTIALS_OR_VERIFICATION"
         ),
         "checked_at": _utc(),

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import os
 import uuid
+import hashlib
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -203,15 +205,21 @@ def _governance(payload: ComparativeAnalysisInput, evidence: dict[str, Any]) -> 
     }
 
 def _message_envelope(trace_id: str, agent: str, payload: dict[str, Any]) -> dict[str, Any]:
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
     return {
         "protocol": "SHI-LANG",
-        "schema_version": "1.0",
+        "protocol_version": "1.1.0",
+        "schema_uri": "urn:lion:shi-lang:envelope:1.1.0",
         "trace_id": trace_id,
+        "correlation_id": trace_id,
         "message_id": str(uuid.uuid4()),
         "sender": agent,
         "recipient": "BERGAN",
+        "message_type": "FINDING",
         "created_at": _utc(),
+        "expires_at": None,
         "content_type": "application/json",
+        "payload_sha256": hashlib.sha256(canonical).hexdigest(),
         "payload": payload,
     }
 

@@ -45,3 +45,27 @@ Set provider credentials only in Render environment secrets when integrations ar
 
 ## Status
 This is an initial backend foundation, not a completed production integration. Provider adapters, authentication, persistence, and the internal engine implementations remain integration work.
+
+## Private internal intelligence laboratories
+
+The following workspaces are owner-only BERGAN routes. They are not customer-facing
+website features. All routes inherit the global `X-LION-OWNER-KEY` middleware.
+
+- `GET /api/v1/internal-labs/status` — readiness and internal-only visibility.
+- `POST /api/v1/internal-labs/research/reviews` and `GET .../research/reviews` — record public/authorized competitor-pick methodology reviews and findings.
+- `POST /api/v1/internal-labs/directives` — draft a proposed model directive.
+- `POST /api/v1/internal-labs/directives/{id}/test` — record a baseline-versus-candidate test; minimum sample size is enforced.
+- `POST /api/v1/internal-labs/directives/{id}/approve` — owner approval gate after a passing test. Approval records authorization; it does not silently mutate or deploy a model.
+- `POST /api/v1/internal-labs/video/sessions` — register licensed historical footage with an explicit result-blindness attestation.
+- `POST /api/v1/internal-labs/video/sessions/{id}/prediction` — lock an immutable prediction before outcomes can be revealed.
+- `POST /api/v1/internal-labs/video/sessions/{id}/reveal-outcome` — evaluator-only post-lock outcome reveal and basic scoring.
+- `GET /api/v1/internal-labs/video/sessions/{id}` — prediction/session view that never returns the raw outcome.
+
+### Research and video safeguards
+
+- Research is for internal evaluation of publicly documented or otherwise authorized pick methodologies; it is not a public product.
+- Prediction inputs must exclude final scores, winner labels, scoreboard graphics, result-bearing overlays, commentary/result metadata, and filenames that reveal the outcome.
+- Outcomes are stored separately and cannot be revealed until an immutable prediction is locked.
+- Video rights must expressly permit the intended AI/ML processing. The API does not bypass subscriptions, licensing, or provider access controls.
+- These routes currently use temporary in-memory storage. Restarting the service clears these records; durable database persistence and a licensed video ingestion/computer-vision adapter are still required.
+- No autonomous model retraining, code mutation, or deployment occurs. Proposed directives require testing and owner approval, followed by a separate controlled release.

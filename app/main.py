@@ -1,6 +1,7 @@
 """FastAPI entry point for the LION BERGAN backend."""
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from app.authentication import require_application_token
 from app.config import get_settings
 from app.modules import MODULES
 from app.routes import router as integration_router
@@ -48,6 +49,7 @@ async def lifespan(app: FastAPI):
         await close_shared_client()
 
 app = FastAPI(title=settings.app_name, version="0.3.0", description="LION BERGAN sports intelligence gateway.", lifespan=lifespan)
+app.middleware("http")(require_application_token)
 if settings.allowed_origins:
     app.add_middleware(
         CORSMiddleware,

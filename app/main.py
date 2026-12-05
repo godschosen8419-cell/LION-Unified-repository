@@ -1,6 +1,8 @@
 """FastAPI entry point for the LION BERGAN backend."""
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 import os
 import secrets
 from fastapi.middleware.cors import CORSMiddleware
@@ -59,7 +61,7 @@ app = FastAPI(title=settings.app_name, version="0.3.0", description="Private LIO
 @app.middleware("http")
 async def owner_only_access(request: Request, call_next):
     """Fail-closed owner-key gate. Only the minimal liveness probe remains public."""
-    if request.method == "OPTIONS" or request.url.path == "/health":
+    if request.method == "OPTIONS" or request.url.path in {"/health", "/"} or request.url.path.startswith("/assets/"):
         return await call_next(request)
     owner_key = os.getenv("LION_OWNER_ACCESS_KEY", "").strip()
     if not owner_key:
@@ -80,9 +82,13 @@ if settings.allowed_origins:
         allow_headers=["Authorization", "Content-Type", "X-LION-OWNER-KEY"],
     )
 
-@app.get("/", tags=["operations"])
-def root() -> dict[str, str]:
-    return {"system":"LION Unified Chat","gateway":"BERGAN","status":"online","health":"/health","documentation":"/docs"}
+STATIC_DIR = Path(__file__).parent / "static"
+app.mount("/assets", StaticFiles(directory=STATIC_DIR), name="command-center-assets")
+
+@app.get("/", tags=["command-center"])
+def root():
+    """Serve the private owner console shell; all operational data remains behind the owner-key gate."""
+    return FileResponse(STATIC_DIR / "index.html")
 
 @app.get("/health", tags=["operations"])
 def health() -> dict[str, str]:

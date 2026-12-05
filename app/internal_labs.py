@@ -351,8 +351,8 @@ def create_pregame_session(payload: PregameSessionCreate) -> dict[str, Any]:
             source_time = datetime.fromisoformat(available_at.replace("Z", "+00:00"))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="Evidence available_at must be an ISO-8601 timestamp") from exc
-        if source_time.tzinfo is None or source_time > cutoff:
-            raise HTTPException(status_code=422, detail="Every evidence source must have been available by the pregame decision cutoff")
+        if source_time.tzinfo is None or source_time > snapshot:
+            raise HTTPException(status_code=422, detail="Every evidence source must have been available by the captured pregame snapshot")
     session_id = str(uuid4())
     item = {
         "session_id": session_id, **payload.model_dump(mode="json"),
@@ -385,8 +385,9 @@ def lock_pregame_prediction(session_id: str, payload: PregamePrediction) -> dict
     start = datetime.fromisoformat(item["scheduled_start_at"])
     if not (decision_at.tzinfo and cutoff.tzinfo and start.tzinfo):
         raise HTTPException(status_code=422, detail="Prediction timestamps must include a timezone")
-    if not decision_at <= cutoff or not decision_at < start:
-        raise HTTPException(status_code=422, detail="Prediction must be timestamped at or before the pregame cutoff and before game start")
+    snapshot = datetime.fromisoformat(item["snapshot_captured_at"])
+    if not (decision_at >= snapshot and decision_at <= cutoff and decision_at < start):
+        raise HTTPException(status_code=422, detail="Prediction must be timestamped after the evidence snapshot and at or before the pregame cutoff, before game start")
     if payload.input_manifest_sha256 != item["snapshot_sha256"]:
         raise HTTPException(status_code=422, detail="Prediction input hash does not match the approved pregame snapshot")
     item["prediction"] = {

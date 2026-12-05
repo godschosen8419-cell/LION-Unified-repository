@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <title>LION Private Command Center</title>
+  <link rel="stylesheet" href="/assets/command-center.css">
+</head>
+<body>
+  <div id="login-screen" class="login-wrap">
+    <form id="login-form" class="login-card">
+      <div class="brand-mark">L</div><p class="eyebrow">LION UNIFIED INTELLIGENCE 1.0</p>
+      <h1>Private Command Center</h1>
+      <p class="muted">Owner access only. Your access key stays in this browser session and is never stored on the server by this page.</p>
+      <label for="owner-key">Owner access key</label>
+      <input id="owner-key" type="password" autocomplete="current-password" required placeholder="Enter your LION owner key">
+      <button class="primary wide" type="submit">Unlock command center</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </div>
+  <div id="app-shell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark small">L</div><div><b>LION</b><span>PRIVATE INTELLIGENCE</span></div></div>
+      <nav id="nav">
+        <button class="nav-item active" data-view="overview">◫ <span>Command Center</span></button>
+        <button class="nav-item" data-view="games">▤ <span>Game Center</span></button>
+        <button class="nav-item" data-view="markets">⌁ <span>Market Intelligence</span></button>
+        <button class="nav-item" data-view="agents">⬡ <span>Intelligence Engines</span></button>
+        <button class="nav-item" data-view="film">▷ <span>Film & Play Lab</span></button>
+        <button class="nav-item" data-view="models">⌘ <span>Model & Track Record</span></button>
+        <button class="nav-item" data-view="system">⚙ <span>System & Data Health</span></button>
+      </nav>
+      <div class="sidebar-foot"><span class="live-dot"></span> PRIVATE SESSION <button id="lock-button" class="link-button">Lock</button></div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><div><p class="eyebrow">LION CENTRAL INTELLIGENCE</p><h1 id="page-title">Command Center</h1></div><div class="top-actions"><span id="connection-pill" class="pill neutral">Connecting</span><button id="refresh-button" class="secondary">↻ Refresh</button></div></header>
+      <section class="toolbar"><div><label for="league-filter">League</label><select id="league-filter"><option value="all">All supported sports</option><option value="nfl">NFL</option><option value="nba">NBA</option><option value="nhl">NHL</option><option value="college-football">College Football</option><option value="mlb">MLB</option></select></div><div><label for="date-filter">Date</label><input type="date" id="date-filter"></div><p id="last-updated" class="muted">Waiting for first refresh</p></section>
+      <section id="view-overview" class="view">
+        <div class="metric-grid">
+          <article class="metric"><span>Games discovered</span><strong id="metric-games">—</strong><small id="games-note">Awaiting schedule feed</small></article>
+          <article class="metric"><span>Provider connections</span><strong id="metric-providers">—</strong><small id="providers-note">Credential and endpoint checks</small></article>
+          <article class="metric"><span>Registered engines</span><strong id="metric-engines">—</strong><small>Registry entries, not proof of full integration</small></article>
+          <article class="metric"><span>Forecast persistence</span><strong id="metric-storage">—</strong><small>Durable history readiness</small></article>
+        </div>
+        <div class="content-grid"><article class="panel span-2"><div class="panel-head"><div><p class="eyebrow">LIVE EVENT DISCOVERY</p><h2>Upcoming matchups</h2></div><span class="subtle">Public schedule metadata</span></div><div id="event-list" class="event-list"><div class="empty">Connect to load schedule data.</div></div></article>
+          <article class="panel"><div class="panel-head"><div><p class="eyebrow">SUPERVISORY STATUS</p><h2>System health</h2></div></div><div id="health-list" class="status-list"></div></article>
+          <article class="panel"><div class="panel-head"><div><p class="eyebrow">PROVIDER NETWORK</p><h2>Data connections</h2></div><button class="text-button" data-jump="system">Details →</button></div><div id="provider-summary" class="status-list"></div></article>
+          <article class="panel"><div class="panel-head"><div><p class="eyebrow">GOVERNANCE</p><h2>Prediction safeguards</h2></div></div><div class="guard-list"><p><i class="check">✓</i> Owner-key protected API</p><p><i class="check">✓</i> Forecast/result separation required</p><p><i class="check">✓</i> No automatic wagering</p><p><i class="warn">!</i> Blind video ingestion not enabled</p><p><i class="warn">!</i> Forecast storage not yet durable</p></div></article></div>
+      </section>
+      <section id="view-games" class="view hidden"><div class="panel"><div class="panel-head"><div><p class="eyebrow">SCHEDULE INTELLIGENCE</p><h2>Game Center</h2></div><span class="subtle">Live data only · no invented scores</span></div><div id="games-table" class="table-wrap"></div></div></section>
+      <section id="view-markets" class="view hidden"><div class="panel"><div class="panel-head"><div><p class="eyebrow">MARKET OBSERVATION</p><h2>Market Intelligence</h2></div><span class="subtle">Odds API · if entitled and authenticated</span></div><div id="market-content"></div></div></section>
+      <section id="view-agents" class="view hidden"><div class="panel"><div class="panel-head"><div><p class="eyebrow">CENTRAL ORCHESTRATION</p><h2>Intelligence Engines</h2></div></div><div id="engine-content"></div></div></section>
+      <section id="view-film" class="view hidden"><div class="panel"><div class="panel-head"><div><p class="eyebrow">INTERNAL RESEARCH ONLY</p><h2>Film & Play Lab</h2></div><span class="pill warning">Ingestion disabled</span></div><div id="film-content"></div><div class="notice">Prediction agents must analyze outcome-blind footage. Final scores, scoreboard overlays, filenames, commentary, and result metadata must remain outside prediction inputs. Video ingestion stays disabled until the required provider access and rights are confirmed.</div></div></section>
+      <section id="view-models" class="view hidden"><div class="content-grid"><article class="panel"><p class="eyebrow">MODEL GOVERNANCE</p><h2>Pipeline readiness</h2><div id="pipeline-content"></div></article><article class="panel"><p class="eyebrow">TRACK RECORD</p><h2>Forecast evaluation</h2><div id="tracking-content"></div></article></div></section>
+      <section id="view-system" class="view hidden"><div class="content-grid"><article class="panel span-2"><div class="panel-head"><div><p class="eyebrow">CONNECTIVITY</p><h2>Provider health</h2></div><button id="verify-button" class="secondary">Verify credentials</button></div><div id="provider-table" class="table-wrap"></div></article><article class="panel"><p class="eyebrow">NETWORK SIGNAL</p><h2>Internet paths</h2><div id="signal-content"></div></article><article class="panel"><p class="eyebrow">CONFIGURATION</p><h2>Backend readiness</h2><div id="config-content"></div></article></div></section>
+      <footer> LION UNIFIED INTELLIGENCE · PRIVATE OWNER CONSOLE · Data status is reported as received; no forecast is represented as verified without evidence and evaluation.</footer>
+    </main>
+  </div>
+  <script src="/assets/command-center.js" defer></script>
+</body></html>

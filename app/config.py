@@ -7,7 +7,6 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
     app_name: str = "LION Unified Chat — BERGAN"
     environment: str = "development"
-    odds_api_key: str = ""
     sports_data_api_key: str = ""
     weather_api_key: str = ""
     openai_api_key: str = ""

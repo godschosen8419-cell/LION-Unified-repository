@@ -28,6 +28,7 @@ from app.shilang import router as shilang_router
 from app.sports_provider_trials import router as sports_provider_trials_router
 from app.nfl_video_sources import router as nfl_video_sources_router
 from app.internal_labs import router as internal_labs_router
+from app.market_intelligence import router as market_intelligence_router
 from contextlib import asynccontextmanager
 import asyncio
 from datetime import datetime, timezone
@@ -155,3 +156,4 @@ app.include_router(shilang_router)
 app.include_router(sports_provider_trials_router)
 app.include_router(nfl_video_sources_router)
 app.include_router(internal_labs_router)
+app.include_router(market_intelligence_router)

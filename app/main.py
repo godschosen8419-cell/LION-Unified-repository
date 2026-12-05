@@ -1,5 +1,8 @@
 """FastAPI entry point for the LION BERGAN backend."""
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+import os
+import secrets
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.modules import MODULES
@@ -51,14 +54,30 @@ async def lifespan(app: FastAPI):
                 pass
         await close_shared_client()
 
-app = FastAPI(title=settings.app_name, version="0.3.0", description="LION BERGAN sports intelligence gateway.", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.3.0", description="Private LION BERGAN sports intelligence gateway.", lifespan=lifespan)
+
+@app.middleware("http")
+async def owner_only_access(request: Request, call_next):
+    """Fail-closed owner-key gate. Only the minimal liveness probe remains public."""
+    if request.method == "OPTIONS" or request.url.path == "/health":
+        return await call_next(request)
+    owner_key = os.getenv("LION_OWNER_ACCESS_KEY", "").strip()
+    if not owner_key:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Private access is not configured. Set LION_OWNER_ACCESS_KEY in the backend environment."},
+        )
+    supplied_key = request.headers.get("X-LION-OWNER-KEY", "")
+    if not supplied_key or not secrets.compare_digest(supplied_key, owner_key):
+        return JSONResponse(status_code=401, content={"detail": "Owner authentication required."})
+    return await call_next(request)
 if settings.allowed_origins:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-LION-OWNER-KEY"],
     )
 
 @app.get("/", tags=["operations"])

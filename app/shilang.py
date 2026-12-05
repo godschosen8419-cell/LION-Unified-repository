@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 router = APIRouter(prefix="/api/v1/shilang", tags=["shi-lang"])
 PROTOCOL_VERSION = "1.1.0"
-AGENTS = {"BERGAN", "LIVE_OBSERVER", "BAI", "AIOE", "AIDRA", "EIB", "OUTPUT"}
+AGENTS = {"BERGAN", "LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER", "BAI", "AIOE", "AIDRA", "EIB", "SHI-LANG", "OUTPUT"}
 
 
 def _now() -> str:

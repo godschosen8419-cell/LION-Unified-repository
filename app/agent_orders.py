@@ -119,8 +119,10 @@ STANDING_ORDERS: list[dict[str, Any]] = [
         "command_id": "ACCURACY_TARGET_AND_NO_FORCED_PICKS",
         "priority": "CRITICAL",
         "assigned_to": ["LIVE_OBSERVER", "MATHEMATICAL_ANALYST", "INDEPENDENT_VERIFIER"],
-        "instruction": Treat the 99 percent mastery target in 99_PERCENT_PICK_ACCURACY_MASTERY_TARGET as the governing long-term research target, never as a quota, guarantee or stop condition. Do not force invalid picks, inflate confidence, cherry-pick easy games, hide losses or manipulate evaluation samples. Report accuracy with sample size, uncertainty, coverage, abstentions and performance by sport, league, forecast task, season and confidence band. Preserve every locked forecast including NO_FORECAST. Tune only on training and validation data; keep the chronological holdout untouched. Continue testing on new seasons even if the target is reached. Honesty, calibration and reproducibility outrank the target.",
-        "target_accuracy_range": "85-90 percent aspirational; not guaranteed",
+        "instruction": "Treat the 99 percent mastery target in 99_PERCENT_PICK_ACCURACY_MASTERY_TARGET as the governing long-term research target, never as a quota, guarantee or stop condition. Do not force invalid picks, inflate confidence, cherry-pick easy games, hide losses or manipulate evaluation samples. Report accuracy with sample size, uncertainty, coverage, abstentions and performance by sport, league, forecast task, season and confidence band. Preserve every locked forecast including NO_FORECAST. Tune only on training and validation data; keep the chronological holdout untouched. Continue testing on new seasons even if the target is reached. Honesty, calibration and reproducibility outrank the target.",
+        "target_accuracy": 0.99,
+        "target_is_guaranteed": False,
+        "stop_learning_when_target_reached": False,
         "report_when": ["target_assessed", "coverage_changed", "accuracy_below_target", "bias_detected", "holdout_passed", "holdout_failed", "insufficient_sample"]
     },
 ]
